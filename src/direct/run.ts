@@ -10,6 +10,7 @@ import {
 import { checkReplay, replay, rpc as rpcAt } from './replay';
 import { GUARD_SWEEP, MAX_FEE_SHARE, verifyPlan } from './verify';
 import { requestMesonSwap } from './meson';
+import { REQUEST_TIMEOUT_MS } from '../lib/deadline';
 
 /** An Across deposit must still have this long to live when the page signs it, and when it sends it */
 export const ACROSS_SIGN_MARGIN_S = 10;
@@ -52,7 +53,7 @@ async function confirmSettler(toChainId: number, settler: string): Promise<void>
   const url = RPC_URLS[toChainId];
   if (!url) throw new Error('Plan refused: no RPC to check the destination swap on that chain');
   const call = async (data: string) => {
-    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_call', params: [{ to: ZEROX_DEPLOYER, data }, 'latest'] }) });
+    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_call', params: [{ to: ZEROX_DEPLOYER, data }, 'latest'] }), signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
     return ((await res.json()) as { result?: string }).result ?? '0x';
   };
   const answers = await Promise.all([call(ZEROX_REGISTRY_CALLS.ownerOf), call(ZEROX_REGISTRY_CALLS.prev)]);

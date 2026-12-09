@@ -523,3 +523,51 @@ test('the bar under the list donates every selected chain in one go, each on its
     expect(quoted.filter((q) => q.from === from).at(-1)).toEqual({ from, to: from, destination: '0x01eD5c94DE39E73C986b98B85C2c0A3d1BEDff7D' });
   }
 });
+
+// 2026-11-26: the key was entered, the dialog closed, and the confirmation never opened: one chain's
+// check waited on a network that never answered. Now each request has its own time limit, and each
+// chain's whole check one more (for what a request limit cannot reach, like the fork replay's reads).
+test('a chain whose plan request never answers is left out after its request limit; the confirmation opens for the rest', async ({ page }) => {
+  test.setTimeout(90_000);
+  const { key } = await openAddress(page, { direct: true });
+  // Avalanche's plan: the API takes the request and never answers
+  await page.route((url) => url.pathname === '/direct/prepare', () => {});
+  await sweepOnly(page, 'Arrives as gas on Base', ['Avalanche', 'Optimism']);
+  await useKey(page, key);
+  const dialog = confirmDialog(page);
+  await expect(dialog.getByRole('button', { name: 'Sweep 1 chain' })).toBeVisible({ timeout: 45_000 });
+  await expect(dialog).toContainText('Not included · 1');
+  await expect(dialog.locator('.zd-cl-out', { hasText: 'Avalanche' })).toContainText('Took too long to check');
+});
+
+test("a chain whose check outlives its time limit is left out and stays out, whatever it answers later", async ({ page }) => {
+  await page.clock.install();
+  const { key } = await openAddress(page, { direct: true });
+  // Avalanche's node answers every request, but each only after 15 s: under every request's own
+  // limit, while the whole check runs past the chain's limit
+  const held: Array<() => void> = [];
+  let slow = true;
+  await page.route((url) => url.origin === 'https://api.avax.network', async (route) => {
+    if (!slow || route.request().method() !== 'POST') return route.fallback();
+    await new Promise<void>((resolve) => { held.push(resolve); });
+    await route.fallback();
+  });
+  await sweepOnly(page, 'Arrives as gas on Base', ['Avalanche', 'Optimism']);
+  await useKey(page, key);
+  const dialog = confirmDialog(page);
+  const one = dialog.getByRole('button', { name: 'Sweep 1 chain' });
+  for (let i = 0; i < 12 && !(await one.isVisible()); i++) {
+    await expect.poll(() => held.length, { timeout: 10_000 }).toBeGreaterThan(0).catch(() => {});
+    await page.clock.runFor(15_000);
+    for (const release of held.splice(0)) release();
+    await page.waitForTimeout(300);
+  }
+  await expect(one).toBeVisible({ timeout: 10_000 });
+  await expect(dialog.locator('.zd-cl-out', { hasText: 'Avalanche' })).toContainText('Took too long to check');
+  // The rest of its check answers now: it must not come back under the open confirmation
+  slow = false;
+  for (const release of held.splice(0)) release();
+  await page.clock.runFor(60_000);
+  await expect(one).toBeVisible();
+  await expect(dialog.locator('.zd-cl-out', { hasText: 'Avalanche' })).toContainText('Took too long to check');
+});

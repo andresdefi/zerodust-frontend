@@ -7,6 +7,7 @@ import { createVM, runTx } from '@ethereumjs/vm';
 import { keccak256 } from 'viem';
 import { DIRECT_RPC_URLS } from '../chains/rpcs';
 import { GASLIMIT_CHAINS, type PlanTx } from './plan';
+import { REQUEST_TIMEOUT_MS } from '../lib/deadline';
 
 // The local sweeper replays every signed set on an anvil fork before sending.
 // A browser cannot run anvil and the public RPCs cannot simulate, so the page
@@ -25,7 +26,7 @@ export const BEHIND_WAIT_MS = 500;
 
 export async function rpc<T>(url: string, method: string, params: unknown[]): Promise<T> {
   for (let attempt = 0; ; attempt++) {
-    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
+    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
     const body = (await res.json()) as { result?: T; error?: { message: string } };
     if (body.error && BEHIND.test(body.error.message) && attempt < BEHIND_RETRIES) {
       await new Promise((r) => setTimeout(r, BEHIND_WAIT_MS));

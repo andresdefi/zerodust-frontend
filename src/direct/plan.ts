@@ -3,6 +3,7 @@ import { API_URL } from '../sweep/constants';
 import type { Closing } from '../address/closing';
 import type { L1Formula } from './l1fee';
 import { pacer, reuse } from '../lib/pace';
+import { REQUEST_TIMEOUT_MS } from '../lib/deadline';
 
 // Direct chains: no EIP-7702 in ZeroDust, swept by the wallet itself with
 // exact legacy transactions. The API plans (/direct/*, quote-only); this page
@@ -232,7 +233,7 @@ async function get<T>(path: string, params?: Record<string, string | number | un
   const query = params
     ? `?${new URLSearchParams(Object.entries(params).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)]))}`
     : '';
-  const res = await fetch(`${API_URL}/direct/${path}${query}`);
+  const res = await fetch(`${API_URL}/direct/${path}${query}`, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
   const body = (await res.json()) as T & { error?: string; message?: string };
   if (!res.ok) throw new Error(body.error ?? body.message ?? `HTTP ${res.status}`);
   return body;

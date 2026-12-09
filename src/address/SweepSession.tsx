@@ -124,7 +124,8 @@ export function SweepWithDialog({ open, plan, address, session, onWallet, onClos
               <button type="button" className="zd-opt" onClick={() => void connectWithMetaMask()} disabled={busy || paused}>
                 <span className="zd-opt-ic" aria-hidden="true">🦊</span>
                 <span className="zd-opt-t"><b>MetaMask</b><span>Covers {covered.length === n ? (n === 1 ? 'it' : `all ${n}`) : `${covered.length} of ${n}`} · the key never leaves MetaMask</span></span>
-                <span className="tag ok">{busy ? 'Connecting…' : session ? 'Connected' : 'Recommended'}</span>
+                {/* Not "Recommended" while MetaMask's permission bug (13.55+, walletErrorText) blocks it */}
+                {(busy || session) && <span className="tag ok">{busy ? 'Connecting…' : 'Connected'}</span>}
               </button>
             )}
             <button type="button" className="zd-opt" onClick={() => { track('sweep-with-key'); setMode('key'); }} disabled={paused}>

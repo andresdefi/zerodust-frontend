@@ -75,6 +75,19 @@ test("a permission MetaMask fails keeps MetaMask's words and code", async ({ pag
   expect(reports[0]).toMatchObject({ detail: 'MetaMask could not complete the permission: Internal JSON-RPC error (code -32603).' });
 });
 
+// MetaMask 13.55.0 and later refuse every permission grant with 4100 (metamask-extension #47707)
+test("MetaMask's 4100 permission bug is named as MetaMask's and points to the key, as a \"Try again\"", async ({ page }) => {
+  const { reports } = await openWithMetaMask(page, { method: 'wallet_requestExecutionPermissions', code: 4100, message: 'The requested account and/or method has not been authorized by the user.' });
+  await confirmOne(page);
+  await expect(row(page, 'Optimism')).toContainText('known bug in MetaMask 13.55 and later, not in ZeroDust. Sweep again and pick Private key', { timeout: 30_000 });
+  await expect(row(page, 'Optimism')).toContainText('Try again');
+  await expect.poll(() => reports.length).toBe(1);
+  expect(reports[0]).toMatchObject({ outcome: 'failed', failureKind: 'try-again', mode: 'permission' });
+  // Sweeping again offers the key
+  await group(page, 'Arrives as gas on Base').getByRole('button', { name: 'Sweep 1 chain' }).click();
+  await expect(page.getByRole('dialog', { name: /chains? with/ }).getByRole('button', { name: /Private key/ })).toBeVisible();
+});
+
 test('a declined connection says so in the dialog', async ({ page }) => {
   await openWithMetaMask(page, { method: 'eth_requestAccounts', code: 4001, message: 'User rejected the request.' });
   await expect(page.getByRole('dialog', { name: /chains? with/ })).toContainText('You declined the connection in MetaMask.');
