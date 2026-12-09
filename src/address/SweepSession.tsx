@@ -167,14 +167,20 @@ export function SweepWithDialog({ open, plan, address, session, onWallet, onClos
  * the group's way out, checks every chain, asks for confirmation, sweeps, and reports each
  * chain's state back to the page as it goes.
  */
-export function SweepSession({ wallet, plan, onProgress, onEnd }: {
+/** Where a sweep session is: everything before 'confirm' runs with no dialog open */
+export type SessionStep = 'route' | 'choices' | 'check' | 'checking' | 'confirm' | 'sweeping' | 'done';
+
+export function SweepSession({ wallet, plan, onProgress, onStep, onEnd }: {
   wallet: Wallet;
   plan: SweepPlan;
   onProgress: (states: Record<number, RowState>, bridgeOf: Record<number, string>) => void;
+  /** The page says it is still checking: without it, picking a wallet looked like nothing happened */
+  onStep: (step: SessionStep) => void;
   onEnd: () => void;
 }) {
   const model = useSweep(wallet);
-  const [step, setStep] = useState<'route' | 'choices' | 'check' | 'checking' | 'confirm' | 'sweeping' | 'done'>('route');
+  const [step, setStep] = useState<SessionStep>('route');
+  useEffect(() => { onStep(step); }, [step, onStep]);
   const ids = plan.chains.map((c) => c.chainId);
   const loaded = model.stage !== 'loading';
 

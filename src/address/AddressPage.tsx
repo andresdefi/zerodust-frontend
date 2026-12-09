@@ -10,7 +10,7 @@ import { nativeExitOf, parentOf, pendingClaimsOf, waitText } from '../sweep/nati
 import { PendingClaims } from './PendingClaims';
 import { announcementHref, closesLong, closesShort, cutoffLong, stillSwept } from './closing';
 import { directRouteName, isListedScam, resolveName, useAddressData, useEstimates, useResolved, type AddressRow, type ChainOption, type Estimate } from './useAddress';
-import { SweepSession, SweepWithDialog, type SweepPlan } from './SweepSession';
+import { SweepSession, SweepWithDialog, type SessionStep, type SweepPlan } from './SweepSession';
 import type { RowState, Wallet } from '../sweep/sweep-types';
 import { FAILURE_LABEL, failureKind, minimumOf, tooSmallText } from '../sweep/outcome';
 import { reportText } from '../sweep/report';
@@ -133,6 +133,11 @@ function Loaded({ address, name, session, onSession }: { address: Address; name:
     setProgress((prev) => ({ states: { ...prev.states, ...states }, bridgeOf: { ...prev.bridgeOf, ...bridgeOf } }));
   }, []);
   const sweepingNow = Object.values(progress.states).some((st) => st.phase === 'sweeping');
+  // From picking how to sign until the confirmation opens: the session reloads balances and checks
+  // every chain with no dialog open, so the page says so and takes no second sweep meanwhile
+  const [runStep, setRunStep] = useState<SessionStep>('route');
+  const checkingNow = run !== null && ['route', 'choices', 'check', 'checking'].includes(runStep);
+  const busyNow = sweepingNow || checkingNow;
   // The key stays only while it is used: 15 minutes without activity forgets it (never mid-sweep),
   // as on the old page; between groups too, not only while a sweep session is open
   const keyLoaded = wallet?.kind === 'key';
@@ -153,10 +158,11 @@ function Loaded({ address, name, session, onSession }: { address: Address; name:
     setWallet(w);
     setPending(null);
     runs.current += 1;
+    setRunStep('route');
     setRun({ id: runs.current, plan, wallet: w });
   };
   const startSweep = (group: GroupKey, chains: AddressRow[]) => {
-    if (destination === null || chains.length === 0 || sweepingNow) return;
+    if (destination === null || chains.length === 0 || busyNow) return;
     if (group === 'own-chain' && !ownAddress) return;
     if (group === 'elsewhere' && elsewhereChain === null) { setPickingElsewhere(true); return; }
     setSelection({ group, ids: new Set(chains.map((c) => c.chainId)) });
@@ -168,7 +174,7 @@ function Loaded({ address, name, session, onSession }: { address: Address; name:
   };
   /** Each chain's whole balance to ZeroDust, or burned, on its own chain: no bridge, whatever its group */
   const startGive = (group: GroupKey, chains: AddressRow[], give: 'donate' | 'burn') => {
-    if (sweepingNow || chains.length === 0) return;
+    if (busyNow || chains.length === 0) return;
     setSelection({ group, ids: new Set(chains.map((c) => c.chainId)) });
     const plan: SweepPlan = { group, chains, destination: destination ?? chains[0]!.chainId, recipient, give };
     if (wallet?.kind === 'key') begin(plan, wallet);
@@ -246,7 +252,7 @@ function Loaded({ address, name, session, onSession }: { address: Address; name:
       {data.state === 'ready' && data.unchecked.length > 0 && (
         <div className="ap-unchecked" role="status">
           <p>Couldn't read {listNames(data.unchecked)} just now, so {data.unchecked.length === 1 ? 'it' : 'they'} may hold gas that isn't shown here.</p>
-          {!sweepingNow && <button type="button" className="btn btn-ghost btn-sm" onClick={refresh}>Check again</button>}
+          {!busyNow && <button type="button" className="btn btn-ghost btn-sm" onClick={refresh}>Check again</button>}
         </div>
       )}
       {data.state === 'ready' && closingRows.length > 0 && <ClosingNotice rows={closingRows} stopped={stopped} />}
@@ -287,10 +293,10 @@ function Loaded({ address, name, session, onSession }: { address: Address; name:
               <button
                 type="button"
                 className={`btn btn-sm ${isActive ? 'btn-primary' : 'btn-ghost'}`}
-                disabled={sweepingNow || destination === null || (isActive && chosen.length === 0) || (g.key === 'own-chain' && !ownAddress)}
+                disabled={busyNow || destination === null || (isActive && chosen.length === 0) || (g.key === 'own-chain' && !ownAddress)}
                 onClick={() => startSweep(g.key, isActive ? chosen : g.chains.filter(sweepable))}
               >
-                Sweep {isActive ? chosen.length : g.chains.filter(sweepable).length} {(isActive ? chosen.length : g.chains.filter(sweepable).length) === 1 ? 'chain' : 'chains'}
+                {checkingNow && isActive ? 'Checking…' : <>Sweep {isActive ? chosen.length : g.chains.filter(sweepable).length} {(isActive ? chosen.length : g.chains.filter(sweepable).length) === 1 ? 'chain' : 'chains'}</>}
               </button>
             </header>
             {g.key === 'own-chain' && <OwnChainAddress value={ownAddress} onChange={setOwnAddress} />}
@@ -299,8 +305,8 @@ function Loaded({ address, name, session, onSession }: { address: Address; name:
                 <ChainRow
                   key={c.chainId} row={c} group={g.key} selected={isActive && selectedIds.has(c.chainId)} keyOnly={keyOnlyRow(c)}
                   onToggle={() => toggle(g.key, c.chainId)} destination={destination} destName={destName}
-                  onSweep={sweepable(c) && !sweepingNow && destination !== null && !(g.key === 'own-chain' && !ownAddress) ? () => startSweep(g.key, [c]) : undefined}
-                  onGive={!sweepingNow && !finished.has(c.chainId) ? (give) => startGive(g.key, [c], give) : undefined}
+                  onSweep={sweepable(c) && !busyNow && destination !== null && !(g.key === 'own-chain' && !ownAddress) ? () => startSweep(g.key, [c]) : undefined}
+                  onGive={!busyNow && !finished.has(c.chainId) ? (give) => startGive(g.key, [c], give) : undefined}
                   destToken={(arrivesOn(c.chainId) !== undefined ? optionOf(arrivesOn(c.chainId)!) : destToken) ?? null} estimate={estimates[c.chainId]}
                   arrivesOn={arrivesOn(c.chainId) !== undefined ? optionOf(arrivesOn(c.chainId)!)?.name ?? `chain ${arrivesOn(c.chainId)}` : undefined}
                   destPrice={(() => { const t = arrivesOn(c.chainId) !== undefined ? optionOf(arrivesOn(c.chainId)!) : destToken; return t ? data.priceOf(t.token) : undefined; })()}
@@ -348,12 +354,13 @@ function Loaded({ address, name, session, onSession }: { address: Address; name:
             <button
               type="button"
               className="btn btn-primary"
-              disabled={sweepingNow || destination === null || selectedRows.length === 0 || (active.key === 'own-chain' && !ownAddress)}
+              disabled={busyNow || destination === null || selectedRows.length === 0 || (active.key === 'own-chain' && !ownAddress)}
               onClick={() => startSweep(active.key, selectedRows)}
             >
-              {sweepingNow ? 'Sweeping…' : `Sweep ${selectedRows.length} ${selectedRows.length === 1 ? 'chain' : 'chains'}`}
+              {sweepingNow ? 'Sweeping…' : checkingNow ? 'Checking…' : `Sweep ${selectedRows.length} ${selectedRows.length === 1 ? 'chain' : 'chains'}`}
             </button>
-            <button type="button" className="btn btn-ghost ap-more-btn" ref={stickyMoreBtn} aria-label="More for the selected chains" aria-expanded={stickyMore && selectedRows.length > 0} aria-controls="ap-more-selected" disabled={sweepingNow || selectedRows.length === 0} onClick={() => setStickyMore((o) => !o)}>⋯</button>
+            <span className="visually-hidden" role="status">{checkingNow ? `Checking ${chainCount(selectedRows.length)} before you confirm` : ''}</span>
+            <button type="button" className="btn btn-ghost ap-more-btn" ref={stickyMoreBtn} aria-label="More for the selected chains" aria-expanded={stickyMore && selectedRows.length > 0} aria-controls="ap-more-selected" disabled={busyNow || selectedRows.length === 0} onClick={() => setStickyMore((o) => !o)}>⋯</button>
           </div>
         </div>
       )}
@@ -383,7 +390,7 @@ function Loaded({ address, name, session, onSession }: { address: Address; name:
         }}
         onClose={() => setPending(null)}
       />
-      {run && <SweepSession key={run.id} wallet={run.wallet} plan={run.plan} onProgress={onProgress} onEnd={() => setRun(null)} />}
+      {run && <SweepSession key={run.id} wallet={run.wallet} plan={run.plan} onProgress={onProgress} onStep={setRunStep} onEnd={() => setRun(null)} />}
 
       <DestinationPicker
         open={picking}

@@ -527,6 +527,33 @@ test('the bar under the list donates every selected chain in one go, each on its
 // 2026-11-26: the key was entered, the dialog closed, and the confirmation never opened: one chain's
 // check waited on a network that never answered. Now each request has its own time limit, and each
 // chain's whole check one more (for what a request limit cannot reach, like the fork replay's reads).
+test('from picking how to sign until the confirmation opens, the page says it is checking and takes no second sweep', async ({ page }) => {
+  const { key } = await openAddress(page, { direct: true });
+  // The session's own balance reload: held until the test has looked at the page
+  let release = () => {};
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route((url) => url.pathname.startsWith('/balances/'), async (route) => {
+    await held;
+    await route.fallback();
+  });
+  await sweepOnly(page, 'Arrives as gas on Base', ['Avalanche', 'Optimism']);
+  await useKey(page, key);
+  const sticky = page.locator('.ap-sticky');
+  const g = group(page, 'Arrives as gas on Base');
+  await expect(sticky.getByRole('button', { name: 'Checking…' })).toBeDisabled();
+  await expect(g.getByRole('button', { name: 'Checking…' })).toBeDisabled();
+  await expect(g.getByRole('button', { name: 'Sweep Avalanche' })).toBeDisabled();
+  await expect(page.getByRole('status').filter({ hasText: 'Checking 2 chains before you confirm' })).toHaveCount(1);
+  await expect(confirmDialog(page)).not.toBeVisible();
+  release();
+  const dialog = confirmDialog(page);
+  await expect(dialog.getByRole('button', { name: 'Sweep 2 chains' })).toBeVisible({ timeout: 30_000 });
+  // Back: the page's own buttons are back
+  await dialog.getByRole('button', { name: 'Back' }).click();
+  await expect(sticky.getByRole('button', { name: 'Sweep 2 chains' })).toBeEnabled();
+  await expect(g.getByRole('button', { name: 'Sweep 2 chains' })).toBeEnabled();
+});
+
 test('a chain whose plan request never answers is left out after its request limit; the confirmation opens for the rest', async ({ page }) => {
   test.setTimeout(90_000);
   const { key } = await openAddress(page, { direct: true });
