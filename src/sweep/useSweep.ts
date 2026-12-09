@@ -3,6 +3,7 @@ import { getAddress, isAddress, type Address } from 'viem';
 import { ZeroDust, ZeroDustAgent, closingDelegateFor, deliversOnlyToSender, type Destination } from '@zerodust/sdk';
 import { DIRECT_RPC_URLS, RPC_URLS } from '../chains/rpcs';
 import { inPool } from '../lib/pool';
+import { withinMs } from '../lib/deadline';
 import { readState } from '../lib/rpc';
 import { directBalances, directChains, directRoute, relayBusy, tokenExitFor, BURN_ADDRESS, TOKEN_EXITS, ZERODUST_ADDRESS, type PlanMode } from '../direct/plan';
 import { planChecked } from '../direct/run';
@@ -29,6 +30,15 @@ const PARALLEL_CHAINS = 3;
 /** A route the API could not confirm is asked again this often before other chains are offered */
 const ROUTE_RETRIES = 2;
 const ROUTE_RETRY_MS = 3000;
+
+/**
+ * One chain's check (quote, plan, fork replay) at most this long: a chain whose node or bridge never
+ * answers is left out, and the confirmation opens for the rest (2026-11-26: it never opened)
+ */
+export const CHECK_CHAIN_MS = 90_000;
+/** A request cut off by its own time limit (AbortSignal.timeout) */
+const timedOut = (error: unknown) => error instanceof DOMException && error.name === 'TimeoutError';
+export const CHECK_LATE_TEXT = 'Took too long to check: its network or bridge did not answer. Try again in a few minutes.';
 
 
 /**
@@ -433,39 +443,44 @@ export function useSweep(wallet: Wallet) {
   /** Real quotes, checked and replayed (direct) or signed and verified by the SDK (sponsored); nothing sent */
   const check = async () => {
     setBusy(true);
-    await inPool(selectedRows, PARALLEL_CHAINS, async (row) => {
-      setState(row.chainId, { phase: 'quoting' });
+    // A chain past its time is left out; what its check does afterwards is dropped, so it cannot
+    // turn ready under an open confirmation
+    const late = new Set<number>();
+    const put = (chainId: number, state: RowState) => { if (!late.has(chainId)) setState(chainId, state); };
+    const putBridge = (chainId: number, name: string | undefined) => { if (!late.has(chainId)) setBridge(chainId, name); };
+    const checkRow = async (row: Row) => {
+      put(row.chainId, { phase: 'quoting' });
       const choice = choices[row.chainId];
       if (row.direct) {
         try {
           const mode = planModeFor(row);
-          setState(row.chainId, { phase: 'quoting', detail: 'Replaying on a fork of the chain' });
+          put(row.chainId, { phase: 'quoting', detail: 'Replaying on a fork of the chain' });
           const plan = await planChecked(directTarget(row), mode, feePaid.current[row.chainId], bridgeFor(row));
-          setBridge(row.chainId, plan.route === 'native' ? `${row.name}'s own bridge` : DIRECT_BRIDGE_NAMES[plan.route]);
-          setState(row.chainId, {
+          putBridge(row.chainId, plan.route === 'native' ? `${row.name}'s own bridge` : DIRECT_BRIDGE_NAMES[plan.route]);
+          put(row.chainId, {
             phase: 'ready', choice, fee: BigInt(plan.fee), ...(plan.bridgeFee ? { bridgeFee: BigInt(plan.bridgeFee) } : {}),
             ...(mode === 'burn' || mode === 'donate' ? {} : { receive: BigInt(plan.receive), toChainId: targetFor(row).toChainId, token: tokenFor(row, targetFor(row).toChainId) }),
           });
         } catch (error) {
-          setState(row.chainId, { phase: 'no-route', detail: error instanceof Error ? error.message : 'No route' });
+          put(row.chainId, { phase: 'no-route', detail: timedOut(error) ? CHECK_LATE_TEXT : error instanceof Error ? error.message : 'No route' });
         }
         return;
       }
       const target = targetFor(row);
       if (session) {
         if (choice === 'native') {
-          setState(row.chainId, { phase: 'no-route', detail: 'A chain\'s own bridge needs the key: MetaMask cannot sign it here' });
+          put(row.chainId, { phase: 'no-route', detail: 'A chain\'s own bridge needs the key: MetaMask cannot sign it here' });
           return;
         }
         // A permission quote: nothing is signed until the sweep
         try {
           const quote = await permissionQuote({ fromChainId: row.chainId, toChainId: target.toChainId, user: address, destination: getAddress(target.recipient) });
-          setBridge(row.chainId, quote.bridge?.displayName);
-          setState(row.chainId, isRouted(choice) && !isExit(choice)
+          putBridge(row.chainId, quote.bridge?.displayName);
+          put(row.chainId, isRouted(choice) && !isExit(choice)
             ? { phase: 'ready', choice, receive: BigInt(quote.estimatedReceive), toChainId: target.toChainId, token: tokenFor(row, target.toChainId) }
             : { phase: 'ready', choice });
         } catch (error) {
-          setState(row.chainId, { phase: 'no-route', detail: error instanceof Error ? error.message : 'No quote' });
+          put(row.chainId, { phase: 'no-route', detail: timedOut(error) ? CHECK_LATE_TEXT : error instanceof Error ? error.message : 'No quote' });
         }
         return;
       }
@@ -474,16 +489,20 @@ export function useSweep(wallet: Wallet) {
         { dryRun: true }
       );
       if (result.success && result.quote && bridgeFor(row) && bridgeName(result.quote) !== 'native') {
-        setState(row.chainId, { phase: 'no-route', detail: 'Refused: the quote does not use the chain\'s own bridge, which this group needs' });
+        put(row.chainId, { phase: 'no-route', detail: 'Refused: the quote does not use the chain\'s own bridge, which this group needs' });
       } else if (result.success && result.quote) {
-        setBridge(row.chainId, quoteBridge(result.quote));
-        setState(row.chainId, isRouted(choice) && !isExit(choice)
+        putBridge(row.chainId, quoteBridge(result.quote));
+        put(row.chainId, isRouted(choice) && !isExit(choice)
           ? { phase: 'ready', choice, receive: BigInt(result.quote.estimatedReceive), toChainId: target.toChainId, token: tokenFor(row, target.toChainId) }
           : { phase: 'ready', choice });
       } else {
-        setState(row.chainId, { phase: 'no-route', detail: result.error ?? 'No quote' });
+        put(row.chainId, { phase: 'no-route', detail: result.error ?? 'No quote' });
       }
-    });
+    };
+    await inPool(selectedRows, PARALLEL_CHAINS, (row) => withinMs(checkRow(row), CHECK_CHAIN_MS, () => {
+      late.add(row.chainId);
+      setState(row.chainId, { phase: 'no-route', detail: CHECK_LATE_TEXT });
+    }));
     setBusy(false);
   };
 

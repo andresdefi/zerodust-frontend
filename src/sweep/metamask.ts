@@ -67,6 +67,9 @@ export function walletErrorText(error: unknown, action: string): string {
   if (code === 4001) return `You declined ${action} in MetaMask.`;
   if (code === -32002) return 'MetaMask already has a request waiting. Open MetaMask to finish or cancel it, then try again.';
   if (code === 4200 || code === -32601) return 'This MetaMask does not support this request. Update MetaMask, or sweep with your key.';
+  // MetaMask 13.55.0 and later (extension and mobile) refuse every permission grant with 4100: its
+  // permissions snap has no account in the chain's scope (metamask-extension #47707, open 2026-12)
+  if (code === 4100 && action === 'the permission') return 'MetaMask could not grant the permission because of a known bug in MetaMask 13.55 and later, not in ZeroDust. Sweep again and pick Private key, or wait for MetaMask to fix it.';
   if (error instanceof Error && typeof code !== 'number') return error.message;
   const said = typeof message === 'string' ? message.split('\n')[0]!.trim().replace(/[.\s]+$/, '').slice(0, 200) : '';
   return `MetaMask could not complete ${action}${said ? `: ${said}` : ''}${typeof code === 'number' ? ` (code ${code})` : ''}.`;

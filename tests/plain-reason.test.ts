@@ -113,6 +113,14 @@ describe('walletErrorText: what a MetaMask refusal or failure says (plain { code
     expect(walletErrorText(new Error('Stopped before signing: the batch is not for the ZeroDust router'), 'the signature')).toBe('Stopped before signing: the batch is not for the ZeroDust router');
   });
 
+  it("MetaMask's 4100 permission bug (13.55+) is named as MetaMask's, points to the key, and is a \"try again\"", () => {
+    const text = walletErrorText({ code: 4100, message: 'The requested account and/or method has not been authorized by the user.' }, 'the permission');
+    expect(text).toMatch(/known bug in MetaMask 13\.55 and later, not in ZeroDust\. Sweep again and pick Private key/);
+    expect(failureKind({ detail: text }, 18)).toBe('try-again');
+    // 4100 elsewhere is not that bug: MetaMask's own words
+    expect(walletErrorText({ code: 4100, message: 'Unauthorized.' }, 'the signature')).toBe('MetaMask could not complete the signature: Unauthorized (code 4100).');
+  });
+
   it('a declined request is a "try again", not a safety stop', () => {
     expect(failureKind({ detail: walletErrorText({ code: 4001 }, 'the permission') }, 18)).toBe('try-again');
   });
