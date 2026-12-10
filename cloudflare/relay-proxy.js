@@ -37,14 +37,38 @@ export function sweepQuoteRequest(body) {
   return { user, recipient, refundTo, originChainId, destinationChainId, originCurrency, destinationCurrency, amount, tradeType };
 }
 
+/** The body as text, read as a stream and dropped past `max` bytes (whatever Content-Length says), or null */
+export async function readCapped(request, max) {
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const chunks = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  const all = new Uint8Array(size);
+  let at = 0;
+  for (const c of chunks) {
+    all.set(c, at);
+    at += c.byteLength;
+  }
+  return new TextDecoder().decode(all);
+}
+
 export async function relayProxy(request, env, fetchImpl = fetch) {
   if (request.method !== "POST") return json(405, { message: "POST only" });
   if (request.headers.get("origin") !== SITE_ORIGIN) return json(403, { message: "Only for zerodust.xyz" });
   if (!env.RELAY_API_KEY) return json(503, { message: "Relay is not set up here" });
 
-  if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY) return json(413, { message: "Request too large" });
-  const text = await request.text();
-  if (text.length > MAX_BODY) return json(413, { message: "Request too large" });
+  const text = await readCapped(request, MAX_BODY);
+  if (text === null) return json(413, { message: "Request too large" });
   let parsed;
   try {
     parsed = JSON.parse(text);

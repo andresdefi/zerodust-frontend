@@ -3,7 +3,7 @@
  * sweep's Relay quote and nothing else, and hands Relay's answer back unchanged.
  */
 import { describe, expect, it, vi } from 'vitest';
-import { relayProxy, RELAY_QUOTE_URL, SITE_ORIGIN } from '../cloudflare/relay-proxy.js';
+import { readCapped, relayProxy, RELAY_QUOTE_URL, SITE_ORIGIN } from '../cloudflare/relay-proxy.js';
 import worker from '../cloudflare/worker.js';
 
 const USER = '0x0554e05D6A127b23C145e2cC2255277dE4c63020';
@@ -84,10 +84,24 @@ describe('relay proxy', () => {
     const limited = env({ RELAY_LIMIT: { limit: vi.fn(async () => ({ success: false })) } });
     expect((await relayProxy(post(SWEEP), limited, f)).status).toBe(429);
     expect(limited.RELAY_LIMIT.limit).toHaveBeenCalledWith({ key: '203.0.113.7' });
-    const allBusy = env({ RELAY_LIMIT_ALL: { limit: vi.fn(async () => ({ success: false })) } });
-    expect((await relayProxy(post(SWEEP), allBusy, f)).status).toBe(429);
-    expect(allBusy.RELAY_LIMIT_ALL.limit).toHaveBeenCalledWith({ key: 'all' });
+    const busyAll = { limit: vi.fn(async () => ({ success: false })) };
+    expect((await relayProxy(post(SWEEP), env({ RELAY_LIMIT_ALL: busyAll }), f)).status).toBe(429);
+    expect(busyAll.limit).toHaveBeenCalledWith({ key: 'all' });
     expect(f).not.toHaveBeenCalled();
+  });
+
+  it('stops reading a body past 1 KB even without a Content-Length (a stream), and never reads on', async () => {
+    let pulled = 0;
+    const endless = new ReadableStream({ pull(c) { pulled += 1; c.enqueue(new Uint8Array(512)); } });
+    expect(await readCapped(new Request('https://x/', { method: 'POST', body: endless, duplex: 'half' } as RequestInit), 1024)).toBeNull();
+    expect(pulled).toBeLessThan(5);
+    const f = relay();
+    const e = env();
+    const big = new ReadableStream({ pull(c) { c.enqueue(new Uint8Array(4096)); c.close(); } });
+    const res = await relayProxy(new Request('https://www.zerodust.xyz/relay/quote/v3', { method: 'POST', headers: { origin: SITE_ORIGIN }, body: big, duplex: 'half' } as RequestInit), e, f);
+    expect(res.status).toBe(413);
+    expect(f).not.toHaveBeenCalled();
+    expect(e.RELAY_LIMIT.limit).not.toHaveBeenCalled();
   });
 
   it('Relay unreachable: a 502, not a hang or a crash', async () => {
