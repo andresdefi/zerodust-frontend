@@ -18,7 +18,6 @@ const ZERO = '0x0000000000000000000000000000000000000000';
 const EMPTY_ROUTE = '0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470';
 const RELAY_DEPOSITORY = '0x4cd00e387622c35bddb9b4c962c136462338bc31';
 const RELAY_ROUTE_HASH = '0xaa06bfdcca59d50f8d38c5a0cb67f2741c49ecdf1bf80b495785cb86490c6932';
-const RELAY_API = 'https://api.relay.link';
 /** The one-time token a Relay-routed quote carries; the page/SDK must send it back to bind a route */
 const RELAY_ROUTE_TOKEN = 'c'.repeat(64);
 const relayDeposit = (depositor: string) => encodeFunctionData({
@@ -134,6 +133,30 @@ function quote(fromChainId: number, toChainId: number, destination: string) {
     nonce: 0,
     authNonce: AUTH_NONCE,
     validForSeconds: 55,
+  };
+}
+
+/**
+ * relay=off (the offline file, which cannot reach the site's Relay proxy): the API leaves Relay out,
+ * so an ETH chain goes by Across, a plain depositNative refunding the wallet and paying the destination
+ */
+function acrossQuote(fromChainId: number, toChainId: number, destination: string, user: string) {
+  const q: Partial<ReturnType<typeof quote>> & Omit<ReturnType<typeof quote>, 'relayRouteToken'> = quote(fromChainId, toChainId, destination);
+  delete q.relayRouteToken;
+  const now = nowSeconds();
+  const callData = encodeFunctionData({
+    abi: parseAbi(['function depositNative(address spokePool, address depositor, bytes32 recipient, address inputToken, uint256 inputAmount, bytes32 outputToken, uint256 outputAmount, uint256 destinationChainId, bytes32 exclusiveRelayer, uint32 quoteTimestamp, uint32 fillDeadline, uint32 exclusivityParameter, bytes message)']),
+    functionName: 'depositNative',
+    args: [
+      '0x6f26Bf09B1C792e3228e5467807a900A503c0281', user as Address, addressWord(destination), '0x4200000000000000000000000000000000000006',
+      BigInt(q.bridge!.inputAmount), addressWord('0x4200000000000000000000000000000000000006'), BigInt(q.estimatedReceive), BigInt(toChainId),
+      addressWord(ZERO), now - 60, now + 3600, 0, '0x',
+    ],
+  });
+  return {
+    ...q,
+    bridge: { ...q.bridge!, name: 'across', displayName: 'Across' },
+    intent: { ...q.intent, callTarget: ACROSS.periphery.toLowerCase(), callData, routeHash: keccak256(callData) },
   };
 }
 
@@ -332,7 +355,9 @@ export async function mockNetwork(page: Page, user: Address, opts: { direct?: bo
   /** POST /reports bodies, in order */
   const reports: Array<Record<string, unknown>> = [];
   /** GET /quote requests, in order */
-  const quoted: Array<{ from: number; to: number; destination: string }> = [];
+  const quoted: Array<{ from: number; to: number; destination: string; relay?: string }> = [];
+  /** Origins the page asked for a Relay deposit (the site's own Worker, /relay/quote/v3) */
+  const relayAsks: string[] = [];
   /** POST /sweep bodies' closing authorization targets, in order */
   const closings: string[] = [];
   /** GET /direct/route requests, as "from->to", in order */
@@ -454,11 +479,12 @@ export async function mockNetwork(page: Page, user: Address, opts: { direct?: bo
       if (opts.busyTo === from && to === 8453) {
         return json(route, { error: 'No bridge route from Optimism to Base right now (gaszip: Quote: Please Try Again).', code: 'BRIDGE_UNAVAILABLE' }, 400);
       }
-      quoted.push({ from, to, destination: p.get('destination')! });
+      quoted.push({ from, to, destination: p.get('destination')!, ...(p.get('relay') ? { relay: p.get('relay')! } : {}) });
       // Token deliveries leave the chain; on the same chain (a donation, a burn) it is a plain transfer
       const q = p.get('bridge') === 'native' && NATIVE_ROUTES[from] ? nativeQuote(from, p.get('destination')!)
         : from === MITOSIS && to !== from ? mitosisQuote(p.get('destination')!)
         : from === ENDURANCE && to !== from ? enduranceQuote(p.get('destination')!)
+        : p.get('relay') === 'off' && to !== from ? acrossQuote(from, to, p.get('destination')!, p.get('userAddress')!)
         : quote(from, to, p.get('destination')!);
       quotes.set(q.quoteId, { ...q, from, to });
       return json(route, q);
@@ -560,22 +586,24 @@ export async function mockNetwork(page: Page, user: Address, opts: { direct?: bo
     return json(route, Array.isArray(body) ? body.map(answer) : answer(body));
   });
 
-  // Relay's API: the deposit the page/SDK asks for itself, paying the recipient it asked for
-  await page.route(`${RELAY_API}/quote`, async (route) => {
-    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type' } });
+  // Relay's /quote/v3 through the site's own Worker (/relay/quote/v3, which adds the Relay key):
+  // the deposit the page/SDK asks for itself, paying the recipient it asked for
+  await page.route('**/relay/quote/v3', async (route) => {
+    relayAsks.push(new URL(route.request().url()).origin);
     const b = route.request().postDataJSON() as { user: string; recipient: string; amount: string; originChainId: number; destinationChainId: number };
     return json(route, {
-      steps: [{ kind: 'transaction', requestId: `0x${'17'.repeat(32)}`, items: [{ data: { to: RELAY_DEPOSITORY, data: relayDeposit(b.user), value: b.amount, chainId: b.originChainId } }] }],
+      requestId: `0x${'17'.repeat(32)}`,
+      steps: [{ id: 'deposit', kind: 'transaction', status: 'incomplete', data: { to: RELAY_DEPOSITORY, data: relayDeposit(b.user), value: b.amount, chainId: b.originChainId } }],
       details: { recipient: b.recipient, currencyOut: { amount: '546220532909889397', currency: { address: ZERO, chainId: b.destinationChainId } } },
     });
   });
 
   // Nothing else may be contacted
-  await page.route((url) => url.protocol !== 'file:' && url.protocol !== 'data:' && !url.origin.startsWith('http://localhost') && url.origin !== API && url.origin !== RELAY_API && !rpcChains.has(url.origin), (route) =>
+  await page.route((url) => url.protocol !== 'file:' && url.protocol !== 'data:' && !url.origin.startsWith('http://localhost') && url.origin !== API && !rpcChains.has(url.origin), (route) =>
     route.abort('blockedbyclient')
   );
 
-  return { swept, sent, reports, quoted, closings, routeChecks };
+  return { swept, sent, reports, quoted, closings, routeChecks, relayAsks };
 }
 
 /** Watches a page for the key anywhere it must never be: requests, the console, the DOM, input values, storage */

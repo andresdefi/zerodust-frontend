@@ -413,7 +413,8 @@ describe('bindOwnRelayDeposit: the Relay deposit comes from Relay, to this page'
   const want = { user: OWNER, fromChainId: 8453, toChainId: 42161, destination: OWNER, balance: BigInt(s.value) + 100_000_000_000_000n };
 
   type Answer = {
-    steps: Array<{ kind: string; requestId: string; items: Array<{ data: { to: string; data: string; value: string; chainId: number } }> }>;
+    requestId: string;
+    steps: Array<{ id: string; kind: string; status: string; data: { to: string; data: string; value: string; chainId: number } }>;
     details: { recipient: string; currencyOut: { amount: string; currency: { address: string; chainId: number } } };
   };
   /** Relay's answer for this page's request, as captured, with edits */
@@ -423,9 +424,11 @@ describe('bindOwnRelayDeposit: the Relay deposit comes from Relay, to this page'
       const body = init?.body ? JSON.parse(String(init.body)) : {};
       requests.push({ url, body });
       const json = (b: unknown, status = 200) => ({ ok: status < 400, status, json: async () => b });
-      if (url === 'https://api.relay.link/quote') {
+      if (url === '/relay/quote/v3') {
+        // Relay's /quote/v3 shape, through the site's Worker: flat steps, the request id on top
         const answer: Answer = {
-          steps: [{ kind: 'transaction', requestId: s.requestId, items: [{ data: { to: s.to, data: s.data, value: s.value, chainId: 8453 } }] }],
+          requestId: s.requestId,
+          steps: [{ id: 'deposit', kind: 'transaction', status: 'incomplete', data: { to: s.to, data: s.data, value: s.value, chainId: 8453 } }],
           details: { recipient: s.recipient, currencyOut: { amount: s.amountOut, currency: s.currencyOut } },
         };
         edit(answer);
@@ -440,7 +443,7 @@ describe('bindOwnRelayDeposit: the Relay deposit comes from Relay, to this page'
   it("asks Relay for exactly the routed amount, to the address set, refunds to the wallet, and binds Relay's deposit", async () => {
     const requests = stub();
     const bound = await bindOwnRelayDeposit(quote, want);
-    expect(requests[0]).toEqual({ url: 'https://api.relay.link/quote', body: {
+    expect(requests[0]).toEqual({ url: '/relay/quote/v3', body: {
       user: OWNER, recipient: OWNER, refundTo: OWNER, originChainId: 8453, destinationChainId: 42161,
       originCurrency: '0x0000000000000000000000000000000000000000', destinationCurrency: '0x0000000000000000000000000000000000000000', amount: s.value, tradeType: 'EXACT_INPUT',
     } });
@@ -489,10 +492,16 @@ describe('bindOwnRelayDeposit: the Relay deposit comes from Relay, to this page'
   });
 
   it("stops when Relay's deposit is for another amount or chain, or the API binds something else", async () => {
-    stub((a) => { a.steps[0]!.items[0]!.data.value = '1'; });
+    stub((a) => { a.steps[0]!.data.value = '1'; });
     await expect(bindOwnRelayDeposit(quote, want)).rejects.toThrow("another amount");
-    stub((a) => { a.steps[0]!.items[0]!.data.chainId = 10; });
+    stub((a) => { a.steps[0]!.data.chainId = 10; });
     await expect(bindOwnRelayDeposit(quote, want)).rejects.toThrow('another chain');
+    stub((a) => { a.steps.push(a.steps[0]!); });
+    await expect(bindOwnRelayDeposit(quote, want)).rejects.toThrow('more than one transaction');
+    stub((a) => { (a.steps[0] as unknown as { items: unknown }).items = [{ data: a.steps[0]!.data }]; delete (a.steps[0] as Partial<Answer['steps'][0]>).data; });
+    await expect(bindOwnRelayDeposit(quote, want)).rejects.toThrow('more than one transaction');
+    stub((a) => { a.requestId = ''; });
+    await expect(bindOwnRelayDeposit(quote, want)).rejects.toThrow('no request id');
     stub(() => {}, '0xbad0');
     await expect(bindOwnRelayDeposit(quote, want)).rejects.toThrow('the API did not bind the deposit Relay gave this page');
   });

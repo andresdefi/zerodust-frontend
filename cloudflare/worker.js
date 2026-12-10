@@ -4,6 +4,7 @@
 // _headers file because the CSP is longer than the 2000 characters a
 // _headers line allows. cleanUrls is the assets' html_handling (wrangler.jsonc).
 import vercel from "../vercel.json";
+import { RELAY_PROXY_PATH, relayProxy } from "./relay-proxy.js";
 
 // Vercel patterns used in vercel.json: "/(.*)" and "/x/:name*" (zero or more segments).
 const pattern = (source) =>
@@ -27,6 +28,8 @@ export default {
       url.hostname = "www.zerodust.xyz";
       return Response.redirect(url.toString(), 308);
     }
+
+    if (pathname === RELAY_PROXY_PATH) return relayProxy(request, env);
 
     if (pathname.length > 1 && pathname.endsWith("/")) {
       url.pathname = pathname.replace(/\/+$/, "");

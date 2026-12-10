@@ -1,0 +1,72 @@
+// POST /relay/quote/v3: the page's way to ask Relay for a deposit. Relay's /quote/v3 needs an API
+// key, which a browser cannot hold; this Worker adds ours (the RELAY_API_KEY secret) and passes
+// Relay's answer back unchanged, so the page still checks Relay's own answer and binds it into the
+// quote itself (the API box never sees it first). Only this one call, only the sweep's shape
+// (native in, native out, exact input, the wallet as its own refund address), only from the site,
+// and a per-visitor limit, so the key cannot be used for anything else.
+
+export const RELAY_PROXY_PATH = "/relay/quote/v3";
+export const RELAY_QUOTE_URL = "https://api.relay.link/quote/v3";
+export const SITE_ORIGIN = "https://www.zerodust.xyz";
+
+const NATIVE = "0x0000000000000000000000000000000000000000";
+const FIELDS = ["user", "recipient", "refundTo", "originChainId", "destinationChainId", "originCurrency", "destinationCurrency", "amount", "tradeType"];
+const MAX_BODY = 1024;
+
+const isAddress = (v) => typeof v === "string" && /^0x[0-9a-fA-F]{40}$/.test(v);
+const isChainId = (v) => Number.isSafeInteger(v) && v > 0;
+
+const json = (status, body) =>
+  new Response(typeof body === "string" ? body : JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" },
+  });
+
+/** The sweep's request, rebuilt from checked fields, or null */
+export function sweepQuoteRequest(body) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return null;
+  const keys = Object.keys(body);
+  if (keys.length !== FIELDS.length || !FIELDS.every((k) => keys.includes(k))) return null;
+  const { user, recipient, refundTo, originChainId, destinationChainId, originCurrency, destinationCurrency, amount, tradeType } = body;
+  if (!isAddress(user) || !isAddress(recipient) || refundTo !== user) return null;
+  if (!isChainId(originChainId) || !isChainId(destinationChainId) || originChainId === destinationChainId) return null;
+  if (originCurrency !== NATIVE || destinationCurrency !== NATIVE || tradeType !== "EXACT_INPUT") return null;
+  if (typeof amount !== "string" || !/^[1-9][0-9]{0,77}$/.test(amount)) return null;
+  return { user, recipient, refundTo, originChainId, destinationChainId, originCurrency, destinationCurrency, amount, tradeType };
+}
+
+export async function relayProxy(request, env, fetchImpl = fetch) {
+  if (request.method !== "POST") return json(405, { message: "POST only" });
+  if (request.headers.get("origin") !== SITE_ORIGIN) return json(403, { message: "Only for zerodust.xyz" });
+  if (!env.RELAY_API_KEY) return json(503, { message: "Relay is not set up here" });
+
+  const ip = request.headers.get("cf-connecting-ip") ?? "unknown";
+  if (env.RELAY_LIMIT && !(await env.RELAY_LIMIT.limit({ key: ip })).success) {
+    return json(429, { message: "Too many Relay quotes from here; wait a minute" });
+  }
+
+  const text = await request.text();
+  if (text.length > MAX_BODY) return json(413, { message: "Request too large" });
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    parsed = null;
+  }
+  const sweep = sweepQuoteRequest(parsed);
+  if (!sweep) return json(400, { message: "Not a sweep's Relay quote" });
+
+  let res;
+  try {
+    res = await fetchImpl(RELAY_QUOTE_URL, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-api-key": env.RELAY_API_KEY },
+      body: JSON.stringify(sweep),
+      signal: AbortSignal.timeout(15_000),
+    });
+  } catch {
+    return json(502, { message: "Relay did not answer" });
+  }
+  // Relay's answer as Relay sent it; the page checks it
+  return json(res.status, await res.text());
+}

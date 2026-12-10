@@ -6,6 +6,7 @@ import { normalize } from 'viem/ens';
 import { ZeroDust } from '@zerodust/sdk';
 import { DIRECT_RPC_URLS, RPC_URLS } from '../chains/rpcs';
 import { directBalances, directChains, directRoute, preparePlan, relayBusy } from '../direct/plan';
+import { OFFLINE } from '../lib/env';
 import { pacer, reuse } from '../lib/pace';
 import { inPool } from '../lib/pool';
 import { API_URL } from '../sweep/constants';
@@ -374,7 +375,8 @@ const estimateSlot = pacer(50, 60_000);
 const estimates = reuse<Estimated>(30_000);
 
 function estimateQuote(p: { fromChainId: number; toChainId: number; userAddress: Address; destination: Address }): Promise<Estimated> {
-  const query = new URLSearchParams({ fromChainId: String(p.fromChainId), toChainId: String(p.toChainId), userAddress: p.userAddress, destination: p.destination, estimate: 'true' });
+  // The offline file cannot reach the site's Relay proxy, so its sweeps go without Relay: so do its estimates
+  const query = new URLSearchParams({ fromChainId: String(p.fromChainId), toChainId: String(p.toChainId), userAddress: p.userAddress, destination: p.destination, estimate: 'true', ...(OFFLINE ? { relay: 'off' } : {}) });
   const url = `${API_URL}/quote?${query}`;
   return estimates(url, async () => {
     await estimateSlot();
