@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getAddress, isAddress, type Address } from 'viem';
+import { OFFLINE } from '../lib/env';
 import { ZeroDust, ZeroDustAgent, closingDelegateFor, deliversOnlyToSender, type Destination } from '@zerodust/sdk';
 import { DIRECT_RPC_URLS, RPC_URLS } from '../chains/rpcs';
 import { inPool } from '../lib/pool';
@@ -76,7 +77,9 @@ export function useSweep(wallet: Wallet) {
   const session = wallet.kind === 'metamask' ? wallet.session : null;
   const address: Address = account ? account.address : session!.address;
   const agent = useMemo(
-    () => (account ? new ZeroDustAgent({ account, environment: 'mainnet', baseUrl: API_URL, rpcUrls: RPC_URLS }) : null),
+    // Relay routes: Relay's /quote/v3 through the site's Worker, which adds the Relay key. The
+    // offline file has no site to ask, so it gets routes without Relay (the SDK sends relay=off).
+    () => (account ? new ZeroDustAgent({ account, environment: 'mainnet', baseUrl: API_URL, rpcUrls: RPC_URLS, ...(OFFLINE ? {} : { relayApiUrl: '/relay' }) }) : null),
     [account]
   );
 

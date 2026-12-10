@@ -60,7 +60,7 @@ test('the offline file matches its published hash and runs the address page from
   page.on('console', (m) => { if (/Refused|Content Security/.test(m.text())) csp.push(m.text()); });
   const key = generatePrivateKey();
   const user = privateKeyToAccount(key).address;
-  await mockNetwork(page, user);
+  const { quoted } = await mockNetwork(page, user);
   const watch = await watchForKey(page, key);
   await page.goto(`file://${process.cwd()}/dist/download/zerodust-offline.html`);
   await expect(page.getByText('You are running the offline page from your own disk.')).toBeVisible();
@@ -97,6 +97,9 @@ test('the offline file matches its published hash and runs the address page from
   await expect(confirm).toBeVisible({ timeout: 20_000 });
   await confirm.getByRole('button', { name: 'Sweep 1 chain' }).click();
   await expect(group.locator('.ap-row', { hasText: 'Optimism' })).toContainText('Done · 0 left', { timeout: 30_000 });
+  // The file cannot reach the site's Relay proxy: it asks for routes without Relay (here Across)
+  expect(quoted.filter((q) => q.to !== q.from).map((q) => q.relay)).toEqual(expect.arrayContaining(['off']));
+  expect(quoted.filter((q) => q.to !== q.from && q.relay !== 'off')).toEqual([]);
   await watch.checkPage();
   expect(watch.leaks).toEqual([]);
   expect(csp).toEqual([]);

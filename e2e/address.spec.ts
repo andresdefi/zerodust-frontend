@@ -103,7 +103,7 @@ test('home: the search opens the address page; a bad entry says why', async ({ p
 test('sweeps a group with the key of this address: the key stays out of the page, the confirm lists every chain, rows end at 0 with their links', async ({ page }) => {
   const key = generatePrivateKey();
   const user = privateKeyToAccount(key).address;
-  await mockNetwork(page, user);
+  const { quoted, relayAsks } = await mockNetwork(page, user);
   const watch = await watchForKey(page, key);
   await page.goto(`/address/${user}`);
 
@@ -143,6 +143,10 @@ test('sweeps a group with the key of this address: the key stays out of the page
   await expect(group('Arrives as gas on Base').getByRole('button', { name: 'Sweep 0 chains' })).toBeDisabled();
   await expect(page.locator('.ap-sticky .btn-primary')).toBeDisabled();
   await expect(page.getByRole('button', { name: 'More for the selected chains' })).toBeDisabled();
+  // The site keeps Relay: the SDK asks the site's own Worker for the deposit (it adds the Relay key)
+  expect(quoted.filter((q) => q.to !== q.from && 'relay' in q)).toEqual([]);
+  expect(relayAsks.length).toBeGreaterThan(0);
+  expect(new Set(relayAsks)).toEqual(new Set([new URL(page.url()).origin]));
   await watch.checkPage();
   expect(watch.leaks).toEqual([]);
 });

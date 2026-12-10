@@ -196,7 +196,8 @@ export function assertPinnedContracts(quote: PermissionQuote): void {
 
 // ============ Relay: the deposit comes from Relay, to this page ============
 
-const RELAY_API = 'https://api.relay.link';
+/** Relay's POST /quote/v3 through the site's own Worker, which adds the Relay key (cloudflare/relay-proxy.js) */
+export const RELAY_QUOTE_PATH = '/relay/quote/v3';
 /** Relay deposits this page got from Relay itself, by quote id: the only Relay routes it signs */
 const ownRelayDeposits = new Map<string, string>();
 const NATIVE = '0x0000000000000000000000000000000000000000';
@@ -204,7 +205,7 @@ const NATIVE = '0x0000000000000000000000000000000000000000';
 interface RelayQuoteAnswer {
   requestId?: string;
   message?: string;
-  steps?: Array<{ kind?: string; requestId?: string; items: Array<{ data: { to: string; data: string; value: string; chainId: number } }> }>;
+  steps?: Array<{ kind?: string; data?: { to: string; data: string; value: string; chainId: number | string } }>;
   details?: { recipient?: string; currencyOut?: { amount?: string; currency?: { address?: string; chainId?: number } } };
 }
 
@@ -226,7 +227,7 @@ export async function bindOwnRelayDeposit(
     stop(`the quote routes ${quote.bridge?.inputAmount ?? 'nothing'} into Relay, not the ${routed} wei the balance leaves after fees`);
   }
   const amount = routed.toString();
-  const res = await fetch(`${RELAY_API}/quote`, {
+  const res = await fetch(RELAY_QUOTE_PATH, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     signal: AbortSignal.timeout(15_000),
@@ -245,11 +246,13 @@ export async function bindOwnRelayDeposit(
   const answer = (await res.json().catch(() => ({}))) as RelayQuoteAnswer;
   if (!res.ok || !Array.isArray(answer.steps)) stop(`Relay did not quote this sweep (${answer.message ?? res.status})`);
 
-  const steps = answer.steps!.filter((step) => step.items.length > 0);
-  if (steps.length !== 1 || steps[0]!.kind !== 'transaction' || steps[0]!.items.length !== 1) stop('Relay asked for more than one transaction');
-  const tx = steps[0]!.items[0]!.data;
-  const requestId = steps[0]!.requestId ?? answer.requestId ?? '';
-  if (tx.chainId !== want.fromChainId) stop('Relay\'s deposit is on another chain');
+  // /quote/v3: one flat step carrying the transaction, the request id at the top level
+  const steps = answer.steps!;
+  if (steps.length !== 1 || steps[0]!.kind !== 'transaction' || !steps[0]!.data) stop('Relay asked for more than one transaction');
+  const tx = steps[0]!.data!;
+  const requestId = answer.requestId ?? '';
+  if (Number(tx.chainId) !== want.fromChainId) stop('Relay\'s deposit is on another chain');
+  if (!/^0x[0-9a-fA-F]{40}$/.test(tx.to) || !/^0x[0-9a-fA-F]+$/.test(tx.data)) stop('Relay\'s deposit is malformed');
   if (BigInt(tx.value) !== BigInt(amount)) stop('Relay\'s deposit is for another amount');
   if (!/^0x[0-9a-fA-F]{64}$/.test(requestId)) stop('Relay\'s answer has no request id');
   const recipient = answer.details?.recipient;

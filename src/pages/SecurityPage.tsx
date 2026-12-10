@@ -53,8 +53,11 @@ export function SecurityPage({ build }: { build: BuildRecord }) {
         </li>
         <li><strong>MetaMask</strong>, through the extension in your browser, when you connect it.</li>
         <li>
-          <strong>api.relay.link</strong>: for a MetaMask sweep that Relay carries, to ask Relay for the deposit
-          itself. It receives your address, the destination address, the chains and the amount.
+          <strong>Relay, through zerodust.xyz/relay</strong>: for a sweep that Relay carries, to ask Relay for the
+          deposit itself. Relay only answers with an API key, which a page cannot keep secret, so the site's host
+          adds ZeroDust's key and hands Relay's answer back unchanged; the page checks it before you sign, and
+          api.zerodust.xyz never sees it first. Relay receives your address, the destination address, the chains
+          and the amount.
         </li>
         <li>Nothing else: no analytics, no third-party scripts or fonts, no wallet SDKs, no tracking cookies.</li>
       </ul>
