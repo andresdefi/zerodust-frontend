@@ -42,14 +42,7 @@ export async function relayProxy(request, env, fetchImpl = fetch) {
   if (request.headers.get("origin") !== SITE_ORIGIN) return json(403, { message: "Only for zerodust.xyz" });
   if (!env.RELAY_API_KEY) return json(503, { message: "Relay is not set up here" });
 
-  const ip = request.headers.get("cf-connecting-ip") ?? "unknown";
-  if (env.RELAY_LIMIT && !(await env.RELAY_LIMIT.limit({ key: ip })).success) {
-    return json(429, { message: "Too many Relay quotes from here; wait a minute" });
-  }
-  if (env.RELAY_LIMIT_ALL && !(await env.RELAY_LIMIT_ALL.limit({ key: "all" })).success) {
-    return json(429, { message: "Relay is busy; wait a minute" });
-  }
-
+  if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY) return json(413, { message: "Request too large" });
   const text = await request.text();
   if (text.length > MAX_BODY) return json(413, { message: "Request too large" });
   let parsed;
@@ -60,6 +53,15 @@ export async function relayProxy(request, env, fetchImpl = fetch) {
   }
   const sweep = sweepQuoteRequest(parsed);
   if (!sweep) return json(400, { message: "Not a sweep's Relay quote" });
+
+  // Only a valid sweep request counts against the limits, so junk cannot use them up
+  const ip = request.headers.get("cf-connecting-ip") ?? "unknown";
+  if (env.RELAY_LIMIT && !(await env.RELAY_LIMIT.limit({ key: ip })).success) {
+    return json(429, { message: "Too many Relay quotes from here; wait a minute" });
+  }
+  if (env.RELAY_LIMIT_ALL && !(await env.RELAY_LIMIT_ALL.limit({ key: "all" })).success) {
+    return json(429, { message: "Relay is busy; wait a minute" });
+  }
 
   let res;
   try {

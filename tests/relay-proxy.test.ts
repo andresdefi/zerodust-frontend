@@ -65,9 +65,13 @@ describe('relay proxy', () => {
     ];
     for (const body of bad) {
       const f = relay();
-      const res = await relayProxy(post(body), env(), f);
+      const e = { ...env(), RELAY_LIMIT_ALL: { limit: vi.fn(async () => ({ success: true })) } };
+      const res = await relayProxy(post(body), e, f);
       expect(res.status, JSON.stringify(body)).toBe(400);
       expect(f).not.toHaveBeenCalled();
+      // Junk never counts against the per-visitor or the shared limit
+      expect(e.RELAY_LIMIT.limit).not.toHaveBeenCalled();
+      expect(e.RELAY_LIMIT_ALL.limit).not.toHaveBeenCalled();
     }
   });
 
