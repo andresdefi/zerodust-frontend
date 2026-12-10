@@ -80,6 +80,9 @@ describe('relay proxy', () => {
     const limited = env({ RELAY_LIMIT: { limit: vi.fn(async () => ({ success: false })) } });
     expect((await relayProxy(post(SWEEP), limited, f)).status).toBe(429);
     expect(limited.RELAY_LIMIT.limit).toHaveBeenCalledWith({ key: '203.0.113.7' });
+    const allBusy = env({ RELAY_LIMIT_ALL: { limit: vi.fn(async () => ({ success: false })) } });
+    expect((await relayProxy(post(SWEEP), allBusy, f)).status).toBe(429);
+    expect(allBusy.RELAY_LIMIT_ALL.limit).toHaveBeenCalledWith({ key: 'all' });
     expect(f).not.toHaveBeenCalled();
   });
 

@@ -3,7 +3,9 @@
 // Relay's answer back unchanged, so the page still checks Relay's own answer and binds it into the
 // quote itself (the API box never sees it first). Only this one call, only the sweep's shape
 // (native in, native out, exact input, the wallet as its own refund address), only from the site,
-// and a per-visitor limit, so the key cannot be used for anything else.
+// a per-visitor limit and a cap for everyone together, so the key cannot be used for anything else.
+// The Origin check only keeps other sites' pages out; a script can send any Origin, so the limits
+// are what bound abuse: at worst Relay quotes are slowed, and nothing can be signed from them.
 
 export const RELAY_PROXY_PATH = "/relay/quote/v3";
 export const RELAY_QUOTE_URL = "https://api.relay.link/quote/v3";
@@ -43,6 +45,9 @@ export async function relayProxy(request, env, fetchImpl = fetch) {
   const ip = request.headers.get("cf-connecting-ip") ?? "unknown";
   if (env.RELAY_LIMIT && !(await env.RELAY_LIMIT.limit({ key: ip })).success) {
     return json(429, { message: "Too many Relay quotes from here; wait a minute" });
+  }
+  if (env.RELAY_LIMIT_ALL && !(await env.RELAY_LIMIT_ALL.limit({ key: "all" })).success) {
+    return json(429, { message: "Relay is busy; wait a minute" });
   }
 
   const text = await request.text();

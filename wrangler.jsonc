@@ -16,7 +16,9 @@
   // POST /relay/quote/v3 (cloudflare/relay-proxy.js): per visitor IP, per Cloudflare location.
   // The Relay key is the RELAY_API_KEY secret (`wrangler secret put`), never in this file.
   "ratelimits": [
-    { "name": "RELAY_LIMIT", "namespace_id": "1001", "simple": { "limit": 30, "period": 60 } }
+    { "name": "RELAY_LIMIT", "namespace_id": "1001", "simple": { "limit": 30, "period": 60 } },
+    // Everyone together (per location), so scripts from many IPs cannot use up the Relay key
+    { "name": "RELAY_LIMIT_ALL", "namespace_id": "1002", "simple": { "limit": 120, "period": 60 } }
   ],
   "assets": {
     "directory": "./dist",
