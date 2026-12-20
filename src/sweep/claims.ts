@@ -3,8 +3,8 @@
 // owner 2026-10-12). Anyone may send them; the funds always go to the withdrawal's recipient.
 // Every contract is pinned here, nothing comes from the API.
 import {
-  createPublicClient, decodeAbiParameters, fallback, decodeEventLog, encodeFunctionData, http, isAddressEqual, parseAbi, parseEventLogs,
-  slice, toEventSelector, TransactionReceiptNotFoundError, type Address, type Hex, type PublicClient, type TransactionReceipt,
+  createPublicClient, fallback, decodeEventLog, encodeFunctionData, http, isAddressEqual, parseAbi, parseEventLogs,
+  TransactionReceiptNotFoundError, type Address, type Hex, type PublicClient, type TransactionReceipt,
 } from 'viem';
 import { buildProveWithdrawal, getWithdrawals } from 'viem/op-stack';
 import { DIRECT_RPC_URLS, ETHEREUM_FALLBACK_RPC, HISTORY_RPCS, RPC_URLS } from '../chains/rpcs';
@@ -18,10 +18,9 @@ interface OpGames { kind: 'op-games'; portal: Address; factory: Address }
 /** latestOutput: prove against the newest output (opBNB: its nodes keep proofs for minutes, not days) */
 interface OpOracle { kind: 'op-oracle'; portal: Address; oracle: Address; latestOutput?: true }
 interface Arb { kind: 'arb'; rollup: Address; outbox: Address }
-interface Zk { kind: 'zk'; nullifier: Address }
 /** Taiko: its relayer processes the message on Ethereum; the page only reads whether it did */
 interface Taiko { kind: 'taiko'; l1Bridge: Address }
-type Contracts = OpGames | OpOracle | Arb | Zk | Taiko | AggContracts;
+type Contracts = OpGames | OpOracle | Arb | Taiko | AggContracts;
 
 export const CLAIM_CONTRACTS: Readonly<Record<number, Contracts>> = {
   // Fraxtal: OptimismPortalCGT 2.8.1-beta.4, pays the claim out as FXS
@@ -35,8 +34,6 @@ export const CLAIM_CONTRACTS: Readonly<Record<number, Contracts>> = {
   // Codex and Metal L2: OptimismPortal2 5.6.1 with permissioned games (type 1)
   81224: { kind: 'op-games', portal: '0x52759C07A759c81BAab28AE1BE5A19e6450959bD', factory: '0x6A3855dc26e2beA8Ac73f82Cda79f3808B6C6F6C' },
   1750: { kind: 'op-games', portal: '0x3F37aBdE2C6b5B2ed6F8045787Df1ED1E3753956', factory: '0x7BFfF391A2dbbDc68A259792AC9748F50FcDE93E' },
-  // Abstract: the ZK Stack's L1Nullifier (behind its shared bridge)
-  2741: { kind: 'zk', nullifier: '0xD7f9f54194C633F36CCD5F3da84ad4a1c38cB2cB' },
   167000: { kind: 'taiko', l1Bridge: '0xd60247c6848B7Ca29eDdF63AA924E53dB6Ddd8EC' },
   // opBNB, on BNB Chain: OptimismPortal 1.6.0 and L2OutputOracle 1.3.0 (outputs every 3,600 blocks)
   // X Layer: the AggLayer unified bridge (sweep/agglayer.ts builds the claim's proofs from public data)
@@ -73,10 +70,6 @@ const TX_STRUCT = 'struct WithdrawalTransaction { uint256 nonce; address sender;
 type OpTx = { nonce: bigint; sender: Address; target: Address; value: bigint; gasLimit: bigint; data: Hex };
 const L2_TO_L1_TX = parseAbi(['event L2ToL1Tx(address caller, address indexed destination, uint256 indexed hash, uint256 indexed position, uint256 arbBlockNum, uint256 ethBlockNum, uint256 timestamp, uint256 callvalue, bytes data)']);
 const ETH_BRIDGE_INITIATED = parseAbi(['event ETHBridgeInitiated(address indexed from, address indexed to, uint256 amount, bytes extraData)']);
-const ZK_WITHDRAWAL = parseAbi(['event Withdrawal(address indexed _l2Sender, address indexed _l1Receiver, uint256 _amount)']);
-const L1_MESSENGER: Address = '0x0000000000000000000000000000000000008008';
-const ZK_BASE_TOKEN: Address = '0x000000000000000000000000000000000000800A';
-const L1_MESSAGE_SENT = toEventSelector('L1MessageSent(address,bytes32,bytes)');
 
 export interface Withdrawal {
   chainId: number;
@@ -90,7 +83,6 @@ export interface Withdrawal {
   /** What each stack needs to read its state and build its calls */
   op?: { tx: OpTx; hash: Hex; block: bigint };
   arb?: { position: bigint; caller: Address; destination: Address; arbBlockNum: bigint; ethBlockNum: bigint; timestamp: bigint; callvalue: bigint; data: Hex };
-  zk?: { batch: bigint | null; txIndex: number; message: Hex; sender: Address; logIndex: number };
   taiko?: { msgHash: Hex };
   agg?: AggWithdrawal;
 }
@@ -134,7 +126,6 @@ export function withdrawalOf(chainId: number, receipt: TransactionReceipt, sentA
     const a = events[0]!.args;
     return { ...base, recipient: a.destination, amount: a.callvalue, arb: { position: a.position, caller: a.caller, destination: a.destination, arbBlockNum: a.arbBlockNum, ethBlockNum: a.ethBlockNum, timestamp: a.timestamp, callvalue: a.callvalue, data: a.data } };
   }
-  if (c.kind === 'zk') return readZk(receipt as ZkReceipt, base);
   if (c.kind === 'agglayer') {
     const a = aggWithdrawalOf(c, receipt);
     if (!a) return null;
@@ -160,23 +151,6 @@ export function withdrawalOf(chainId: number, receipt: TransactionReceipt, sentA
   const recipient = viaBridge ? viaBridge.to : w.target;
   const amount = viaBridge ? viaBridge.amount : w.value;
   return { ...base, recipient, amount, op: { tx: { nonce: w.nonce, sender: w.sender, target: w.target, value: w.value, gasLimit: w.gasLimit, data: w.data }, hash: w.withdrawalHash, block: receipt.blockNumber } };
-}
-
-type ZkReceipt = TransactionReceipt & { l1BatchNumber: Hex | bigint | null; l1BatchTxIndex: Hex | bigint | null; l2ToL1Logs: Array<{ sender: Address }> };
-
-function readZk(receipt: ZkReceipt, base: Pick<Withdrawal, 'chainId' | 'txHash' | 'sentAt'>): Withdrawal | null {
-  const events = parseEventLogs({ abi: ZK_WITHDRAWAL, logs: logsFrom(receipt, ZK_BASE_TOKEN) });
-  const messages = logsFrom(receipt, L1_MESSENGER).filter((l) => l.topics[0] === L1_MESSAGE_SENT);
-  const logIndex = (receipt.l2ToL1Logs ?? []).findIndex((l) => isAddressEqual(l.sender, L1_MESSENGER));
-  if (events.length !== 1 || messages.length !== 1 || logIndex < 0) return null;
-  const ev = events[0]!;
-  const log = messages[0]!;
-  const [message] = decodeAbiParameters([{ type: 'bytes' }], log.data);
-  const big = (v: Hex | bigint | null) => (v === null || v === undefined ? null : BigInt(v));
-  return {
-    ...base, recipient: ev.args._l1Receiver, amount: ev.args._amount,
-    zk: { batch: big(receipt.l1BatchNumber), txIndex: Number(big(receipt.l1BatchTxIndex) ?? 0n), message, sender: slice(log.topics[1]!, 12) as Address, logIndex },
-  };
 }
 
 // ---- Where it stands ----
@@ -229,10 +203,6 @@ const OUTBOX = parseAbi([
   'function executeTransaction(bytes32[] proof, uint256 index, address l2Sender, address to, uint256 l2Block, uint256 l1Block, uint256 l2Timestamp, uint256 value, bytes data)',
 ]);
 const TAIKO_L1_BRIDGE = parseAbi(['function messageStatus(bytes32) view returns (uint8)']);
-const NULLIFIER = parseAbi([
-  'function isWithdrawalFinalized(uint256 chainId, uint256 l2BatchNumber, uint256 l2MessageIndex) view returns (bool)',
-  'function finalizeDeposit((uint256 chainId, uint256 l2BatchNumber, uint256 l2MessageIndex, address l2Sender, uint16 l2TxNumberInBatch, bytes message, bytes32[] merkleProof) _finalizeWithdrawalParams)',
-]);
 
 export async function claimState(w: Withdrawal, now = Date.now()): Promise<ClaimState> {
   const c = CLAIM_CONTRACTS[w.chainId]!;
@@ -284,18 +254,9 @@ export async function claimState(w: Withdrawal, now = Date.now()): Promise<Claim
     if (await l1().readContract({ address: c.bridge, abi: AGG_L1, functionName: 'isClaimed', args: [w.agg!.depositCount, c.rollupId] })) return { stage: 'claimed' };
     return (await aggProofOf(w)) ? { stage: 'claim' } : estimate();
   }
-  if (c.kind === 'taiko') {
-    const status = await l1().readContract({ address: c.l1Bridge, abi: TAIKO_L1_BRIDGE, functionName: 'messageStatus', args: [w.taiko!.msgHash] });
-    // DONE: processed on Ethereum, the funds are there; anything else waits for the relayer
-    return status === 2 ? { stage: 'claimed' } : estimate();
-  }
-  const z = w.zk!;
-  if (z.batch === null) return estimate();
-  const details = await zkRpc<{ executedAt: string | null } | null>(w.chainId, 'zks_getL1BatchDetails', [Number(z.batch)]);
-  if (!details?.executedAt) return estimate();
-  const proof = await zkProof(w);
-  if (await l1().readContract({ address: c.nullifier, abi: NULLIFIER, functionName: 'isWithdrawalFinalized', args: [BigInt(w.chainId), z.batch, BigInt(proof.id)] })) return { stage: 'claimed' };
-  return { stage: 'claim' };
+  const status = await l1().readContract({ address: c.l1Bridge, abi: TAIKO_L1_BRIDGE, functionName: 'messageStatus', args: [w.taiko!.msgHash] });
+  // DONE: processed on Ethereum, the funds are there; anything else waits for the relayer
+  return status === 2 ? { stage: 'claimed' } : estimate();
 }
 
 // ---- OP stack ----
@@ -376,17 +337,7 @@ export async function claimCall(w: Withdrawal): Promise<L1Call> {
     if (!proof) throw new Error('X Layer\'s state on Ethereum does not cover it yet');
     return { to: c.bridge, data: aggClaimData(c, { ...w.agg!, recipient: w.recipient }, proof) };
   }
-  if (c.kind === 'taiko') throw new Error('Taiko\'s relayer delivers it; claim it on bridge.taiko.xyz if it does not');
-  const z = w.zk!;
-  if (z.batch === null) throw new Error('not in a batch yet');
-  const proof = await zkProof(w);
-  return {
-    to: c.nullifier,
-    data: encodeFunctionData({ abi: NULLIFIER, functionName: 'finalizeDeposit', args: [{
-      chainId: BigInt(w.chainId), l2BatchNumber: z.batch, l2MessageIndex: BigInt(proof.id), l2Sender: z.sender,
-      l2TxNumberInBatch: z.txIndex, message: z.message, merkleProof: proof.proof,
-    }] }),
-  };
+  throw new Error('Taiko\'s relayer delivers it; claim it on bridge.taiko.xyz if it does not');
 }
 
 // ---- Arbitrum stack ----
@@ -443,18 +394,6 @@ async function confirmedArb(chainId: number, c: Arb): Promise<{ sendRoot: Hex; s
   const block = await client(chainId).request({ method: 'eth_getBlockByHash' as never, params: [after.blockHash, false] as never }) as { sendCount: Hex } | null;
   if (!block) throw new Error('the chain did not return its confirmed block');
   return { sendRoot: after.sendRoot, sendCount: BigInt(block.sendCount) };
-}
-
-// ---- ZK Stack ----
-
-async function zkRpc<T>(chainId: number, method: string, params: unknown[]): Promise<T> {
-  return client(chainId).request({ method: method as never, params: params as never }) as Promise<T>;
-}
-
-async function zkProof(w: Withdrawal): Promise<{ id: number; proof: Hex[] }> {
-  const proof = await zkRpc<{ id: number; proof: Hex[] } | null>(w.chainId, 'zks_getL2ToL1LogProof', [w.txHash, w.zk!.logIndex]);
-  if (!proof) throw new Error('no proof from the chain yet');
-  return proof;
 }
 
 // ---- AggLayer (X Layer) ----
