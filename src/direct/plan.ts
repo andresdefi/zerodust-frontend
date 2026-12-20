@@ -125,7 +125,6 @@ export const tokenExitFor = (chainId: number, toChainId: number) => (TOKEN_EXITS
  */
 export const ZK_PAYMASTERS: Readonly<Record<number, string>> = {
   324: '0x986e4Bb55AEEE6a8c80c28Ca787b13E216fD25B8', // zkSync Era
-  2741: '0x986e4Bb55AEEE6a8c80c28Ca787b13E216fD25B8', // Abstract
   232: '0x986e4Bb55AEEE6a8c80c28Ca787b13E216fD25B8', // Lens
 };
 /** IPaymasterFlow.general(bytes): the only paymaster flow a plan may use */

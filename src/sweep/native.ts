@@ -4,7 +4,7 @@
 // days later; ZeroDust does not claim for them yet. The page pins these chains itself: the API's word
 // decides nothing here.
 
-export type NativeStack = 'op' | 'arb' | 'zk' | 'taiko' | 'agglayer';
+export type NativeStack = 'op' | 'arb' | 'taiko' | 'agglayer';
 
 export interface NativeExit {
   stack: NativeStack;
@@ -39,8 +39,6 @@ export const parentOf = (exit: NativeExit): Parent => PARENTS[exit.toChainId];
 export const NATIVE_EXITS: Readonly<Record<number, NativeExit>> = {
   // Arbitrum Nova: the assertion that holds the withdrawal is confirmed about 6.4 days later
   42170: { chainName: 'Arbitrum Nova', explorerUrl: 'https://nova.arbiscan.io', stack: 'arb', toChainId: ETHEREUM, bridge: { url: 'https://bridge.arbitrum.io', name: 'Arbitrum Bridge' }, claimAfterHours: 156, prove: false },
-  // Abstract (ZK Stack): claimable once its batch is executed on Ethereum, hours later
-  2741: { chainName: 'Abstract', explorerUrl: 'https://abscan.org', stack: 'zk', toChainId: ETHEREUM, bridge: { url: 'https://native-bridge.abs.xyz/bridge/', name: 'Abstract Native Bridge' }, claimAfterHours: 24, prove: false },
   // Fraxtal: L2OutputOracle outputs hourly, claimable 7 days after the prove; FRAX is paid out as FXS (an ERC-20)
   252: {
     chainName: 'Fraxtal', explorerUrl: 'https://fraxscan.com', stack: 'op', toChainId: ETHEREUM, bridge: { url: 'https://docs.frax.com/fraxtal/tools/bridges', name: 'Fraxtal\'s bridges' }, claimAfterHours: 7 * 24 + 1, prove: true,
@@ -71,9 +69,9 @@ export const NATIVE_EXITS: Readonly<Record<number, NativeExit>> = {
 
 export const nativeExitOf = (chainId: number): NativeExit | undefined => NATIVE_EXITS[chainId];
 
-/** Gas on the parent chain for the user's own steps (measured: proves 315k-463k, OP claims 244k, a ZK finalize 175k, a Nova claim 113k) */
+/** Gas on the parent chain for the user's own steps (measured: proves 315k-463k, OP claims 244k, a Nova claim 113k) */
 export const PROVE_GAS = 450_000n;
-export const CLAIM_GAS: Readonly<Record<NativeStack, bigint>> = { op: 250_000n, arb: 150_000n, zk: 190_000n, taiko: 0n, agglayer: 250_000n };
+export const CLAIM_GAS: Readonly<Record<NativeStack, bigint>> = { op: 250_000n, arb: 150_000n, taiko: 0n, agglayer: 250_000n };
 
 /** Wei the user's own transactions on the parent chain cost at its gas price */
 export function claimCostWei(exit: NativeExit, gasPrice: bigint): bigint {
@@ -87,7 +85,7 @@ const DAY = 24 * HOUR;
 /**
  * The latest day to start on a closing chain. Every step that reads the chain must happen while it
  * runs: an OP prove needs the chain's state, an Arbitrum claim a proof from its node (built when the
- * withdrawal is confirmed), a ZK claim a proof from its node. A day of margin on top.
+ * withdrawal is confirmed). A day of margin on top.
  */
 export function startByMs(exit: NativeExit, closesAtMs: number): number {
   const needsChainUntil = exit.stack === 'arb' ? exit.claimAfterHours * HOUR : exit.prove ? 12 * HOUR : exit.claimAfterHours * HOUR;

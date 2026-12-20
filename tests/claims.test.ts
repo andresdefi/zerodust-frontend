@@ -6,7 +6,7 @@ import { formatTransactionReceipt, toEventSelector, type TransactionReceipt } fr
 import { CLAIM_CONTRACTS, claimCall, claimState, findWithdrawal, proveCall, readWithdrawal, withdrawalOf, type ClaimState } from '../src/sweep/claims';
 
 // Own-bridge withdrawals read from the chain and Ethereum (sweep/claims.ts), replayed from real
-// RPC answers (scripts/record-claim-fixtures.mts, 2026-10-12, Metal L2 2026-11-10): ZeroDust's own test withdrawals at
+// RPC answers (scripts/record-claim-fixtures.mts, 2026-10-12, Metal L2 2026-11-10, Reya 2026-12-20): ZeroDust's own test withdrawals at
 // each stage, and other people's open ones for the prove and claim calls. Each recorded call
 // passed eth_estimateGas on Ethereum when it was recorded (the fixture keeps the estimate).
 
@@ -82,7 +82,7 @@ describe('own-bridge withdrawals, read from the chain and Ethereum', () => {
   it('sends every call to the pinned contract of its chain', () => {
     for (const c of fixture.cases.filter((x) => x.call)) {
       const k = CLAIM_CONTRACTS[c.chainId]!;
-      const pinned = k.kind === 'arb' ? k.outbox : k.kind === 'zk' ? k.nullifier : k.kind === 'taiko' ? k.l1Bridge : k.kind === 'agglayer' ? k.bridge : k.portal;
+      const pinned = k.kind === 'arb' ? k.outbox : k.kind === 'taiko' ? k.l1Bridge : k.kind === 'agglayer' ? k.bridge : k.portal;
       expect(c.call!.to).toBe(pinned);
     }
   });
@@ -186,7 +186,7 @@ describe('Ethereum RPC', () => {
   it('falls back to the second RPC when the first rate-limits', async () => {
     const fetch = replay(new Set([ETH]));
     vi.stubGlobal('fetch', fetch);
-    const c = byName('abstract claimed');
+    const c = byName('reya claimed');
     const w = (await readWithdrawal(c.chainId, c.txHash))!;
     expect(await claimState(w, fixture.now)).toEqual({ stage: 'claimed' });
     expect(fetch.mock.calls.some(([u]) => new URL(String(u)).origin === ETH_2)).toBe(true);

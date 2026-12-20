@@ -23,7 +23,7 @@ const NETWORKS = {
   // opBNB has no mark of its own in web3icons: BNB Chain's (the same BNB)
   204: 'binance-smart-chain',
   // Destinations only
-  324: 'zksync', 2741: 'abstract', 8217: 'kaia', 2222: 'kava', 1284: 'moonbeam',
+  324: 'zksync', 8217: 'kaia', 2222: 'kava', 1284: 'moonbeam',
   1313161554: 'aurora', 232: 'lens', 14: 'flare', 30: 'rootstock', 21000000: 'corn',
   177: 'hashkey', 1890: 'lightlink', 185: 'mint', 1101: 'polygon-zkevm', 42170: 'arbitrum-nova',
   143: 'monad', 255: 'kroma',

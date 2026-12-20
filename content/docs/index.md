@@ -74,7 +74,6 @@ Asked for explicitly (`bridge=native` on [`GET /quote`](/docs/api#get-quote) and
 | X Layer (196) | AggLayer | about an hour | OKB on Ethereum, an ERC-20 token |
 | Taiko (167000) | Taiko | none: Taiko's relayer delivers in ~30 min, its fee taken from the amount | ETH on Ethereum |
 | opBNB (204), direct | OP Stack | prove, then 7 days | BNB on BNB Chain |
-| Abstract (2741), direct | ZK Stack | until its batch is executed on Ethereum (hours) | ETH on Ethereum |
 
 On the website these routes are under "Native bridges only", for chains no other bridge takes out, and the address page lists withdrawals waiting to be proved or claimed (kept in that browser), with buttons for each step.
 
@@ -88,10 +87,10 @@ On the website these routes are under "Native bridges only", for chains no other
 
 ## Supported chains
 
-As of 18 October 2026 ZeroDust sweeps 78 chains:
+As of 20 December 2026 ZeroDust sweeps 73 chains:
 
-- 56 EIP-7702 chains, swept by the sponsor (`GET /chains`). Each entry's `crossChain.available` says whether a bridge currently accepts it as a cross-chain source.
-- 22 direct chains, swept by the wallet itself (`GET /direct/chains`).
+- 55 EIP-7702 chains, swept by the sponsor (`GET /chains`). Each entry's `crossChain.available` says whether a bridge currently accepts it as a cross-chain source.
+- 18 direct chains, swept by the wallet itself (`GET /direct/chains`).
 - 16 of the EIP-7702 chains can also be swept with MetaMask, without the key.
 - Cross-chain destinations are not limited to ZeroDust chains: any EVM chain a bridge delivers native gas to qualifies. From Base there are over 100 (104 on 11 October 2026, `GET /destinations?fromChainId=8453`).
 - A chain that announced its shutdown carries `closing` (`closesAt`, `cutoffAt`, the announcement): it is still swept but never offered as a destination, and sponsored sweeps stop 3 days before it closes.

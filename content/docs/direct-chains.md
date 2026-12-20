@@ -25,12 +25,11 @@ As of 6 November 2026, `GET /direct/chains` lists 19 chains:
 | HyperEVM | 999 | HYPE | `evm` |
 | Metis | 1088 | METIS | `evm` |
 | Vana | 1480 | VANA | `evm` |
-| Abstract | 2741 | ETH | `zk` |
 | Immutable zkEVM | 13371 | IMX | `evm` |
 | Etherlink | 42793 | XTZ | `etherlink` |
 | Avalanche | 43114 | AVAX | `evm` |
 
-Read the list from the API rather than hardcoding it. Abstract is shutting down on 15 December 2026: its entry carries `closing`, and it leaves the list when it closes.
+Read the list from the API rather than hardcoding it. A chain that announced its shutdown carries `closing`, and leaves the list when it closes.
 
 ## How exact zero works
 
@@ -42,7 +41,7 @@ A legacy transaction costs exactly `gas x gasPrice` on these chains, so `value =
 
 ### ZK-stack chains
 
-Chains with `kind: "zk"` (zkSync Era, Abstract, Lens) are swept with two EIP-712 (type 113) transactions that name a ZeroDust paymaster, which pays all the gas. With a paymaster set, the wallet only spends each transaction's `value`, so a plan is exact when the two values add up to the balance: the first pays the service fee and both transactions' gas to the paymaster, the second sends the rest to the bridge or the recipient. If an earlier fee transaction went through and its sweep did not, the plan is the sweep alone. No gas estimate is involved. The paymaster is `0x986e4Bb55AEEE6a8c80c28Ca787b13E216fD25B8` on all three chains; refuse a plan that names another. When you check such a plan, require `sum(value) == balance`.
+Chains with `kind: "zk"` (zkSync Era, Lens) are swept with two EIP-712 (type 113) transactions that name a ZeroDust paymaster, which pays all the gas. With a paymaster set, the wallet only spends each transaction's `value`, so a plan is exact when the two values add up to the balance: the first pays the service fee and both transactions' gas to the paymaster, the second sends the rest to the bridge or the recipient. If an earlier fee transaction went through and its sweep did not, the plan is the sweep alone. No gas estimate is involved. The paymaster is `0x986e4Bb55AEEE6a8c80c28Ca787b13E216fD25B8` on both chains; refuse a plan that names another. When you check such a plan, require `sum(value) == balance`.
 
 ### Gas-limit chains
 
@@ -139,7 +138,7 @@ The unsigned transactions that take the chain to exactly 0.
 | `feePaidTx` | Optional hash of an earlier fee transaction |
 
 - `route`: an optional fee transaction, then the sweep. Same chain (`toChainId` = `chainId`) is a plain transfer to `recipient`, which must not be `from`. Cross-chain asks Gas.zip and Relay and keeps the larger output.
-- With `bridge=native` (chains with `nativeExit`): the sweep goes into the chain's own bridge to `recipient` on Ethereum (`route: "native"`, `receive: null`): Abstract through the paymaster into `L2BaseToken.withdraw`, opBNB through ZeroDustGuard into its `L2StandardBridge` to `recipient` on BNB Chain (native BNB). Nothing arrives by itself: after the chain's waiting period the recipient proves (opBNB) and claims the withdrawal on the parent chain (Ethereum; BNB Chain for opBNB, paid in BNB there), on the chain's bridge site (`nativeExit.bridgeUrl`) or on zerodust.xyz.
+- With `bridge=native` (chains with `nativeExit`): the sweep goes into the chain's own bridge to `recipient` on its parent chain (`route: "native"`, `receive: null`): opBNB, through ZeroDustGuard into its `L2StandardBridge`, to BNB Chain (native BNB). Nothing arrives by itself: the recipient proves the withdrawal and, after the waiting period, claims it on BNB Chain, paying BNB there, on the chain's bridge site (`nativeExit.bridgeUrl`) or on zerodust.xyz.
 - `burn`: one transfer of everything to `0x000000000000000000000000000000000000dEaD`. `toChainId` and `recipient` are still required but not used.
 - `donate`: one transfer of everything to ZeroDust.
 

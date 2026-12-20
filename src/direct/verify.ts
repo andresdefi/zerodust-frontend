@@ -23,11 +23,9 @@ export const GUARD_SWEEP = parseAbi(['function sweep(address target, uint256 fee
 export const NATIVE_BRIDGE_CONTRACT = {
   op: '0x4200000000000000000000000000000000000010', // L2StandardBridge
   arb: '0x0000000000000000000000000000000000000064', // ArbSys
-  zk: '0x000000000000000000000000000000000000800A', // L2BaseToken
 } as const;
 const NATIVE_OP = parseAbi(['function bridgeETHTo(address _to, uint32 _minGasLimit, bytes _extraData) payable']);
 const NATIVE_ARB = parseAbi(['function withdrawEth(address destination) payable returns (uint256)']);
-const NATIVE_ZK = parseAbi(['function withdraw(address _l1Receiver) payable']);
 /** The gas the withdrawal's message gets on Ethereum (what bridge sites use for ETH) */
 const NATIVE_MIN_GAS_LIMIT = 200_000;
 
@@ -46,10 +44,8 @@ export function checkNativeCall(chainId: number, toChainId: number, to: string, 
       const [p, minGas, extra] = decodeFunctionData({ abi: NATIVE_OP, data: data as `0x${string}` }).args;
       if (minGas !== NATIVE_MIN_GAS_LIMIT || extra !== '0x') fail('the withdrawal asks for other gas or carries extra data');
       payee = p;
-    } else if (exit.stack === 'arb') {
-      [payee] = decodeFunctionData({ abi: NATIVE_ARB, data: data as `0x${string}` }).args;
     } else {
-      [payee] = decodeFunctionData({ abi: NATIVE_ZK, data: data as `0x${string}` }).args;
+      [payee] = decodeFunctionData({ abi: NATIVE_ARB, data: data as `0x${string}` }).args;
     }
   } catch (error) {
     if (error instanceof Error && error.message.startsWith('Plan refused')) throw error;

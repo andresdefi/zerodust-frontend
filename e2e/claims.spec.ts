@@ -14,7 +14,7 @@ const fixture = JSON.parse(readFileSync(new URL('../tests/fixtures/claims-2026-1
   responses: Record<string, { result?: unknown; error?: unknown }>;
 };
 const ETH = new URL(RPC_URLS[1]!).origin;
-const L2 = [42170, 2741, 252, 167000].map((id) => new URL((RPC_URLS[id] ?? DIRECT_RPC_URLS[id])!).origin);
+const L2 = [42170, 1729, 252, 167000].map((id) => new URL((RPC_URLS[id] ?? DIRECT_RPC_URLS[id])!).origin);
 const ORIGINS = new Set([ETH, new URL(ETHEREUM_FALLBACK_RPC).origin, ...L2]);
 const GWEI = 1_000_000_000n;
 
@@ -73,7 +73,7 @@ async function openWithClaims(page: Page, names: string[]) {
   const exits: Record<number, { chainName: string; explorerUrl: string; symbol: string }> = {
     42170: { chainName: 'Arbitrum Nova', explorerUrl: 'https://nova.arbiscan.io', symbol: 'ETH' },
     252: { chainName: 'Fraxtal', explorerUrl: 'https://fraxscan.com', symbol: 'FXS' },
-    2741: { chainName: 'Abstract', explorerUrl: 'https://abscan.org', symbol: 'ETH' },
+    1729: { chainName: 'Reya', explorerUrl: 'https://explorer.reya.network', symbol: 'ETH' },
     167000: { chainName: 'Taiko', explorerUrl: 'https://taikoscan.io', symbol: 'ETH' },
   };
   const claims = names.map((name, i) => {
@@ -137,7 +137,7 @@ test('a withdrawal sent from another browser: added by its transaction hash, the
 });
 
 test('several withdrawals: each shows its steps and what is next; the tab counts the ones ready', async ({ page }) => {
-  await openWithClaims(page, ['fraxtal ready to prove', 'nova waiting', 'abstract claimed']);
+  await openWithClaims(page, ['fraxtal ready to prove', 'nova waiting', 'reya claimed']);
   // The balances stay on their own tab
   await expect(page.getByRole('tab', { name: 'Balances' })).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('region', { name: 'Waiting to be claimed' })).toBeHidden();
@@ -154,12 +154,12 @@ test('several withdrawals: each shows its steps and what is next; the tab counts
   await expect(row('Arbitrum Nova').getByRole('button')).toHaveCount(0);
   // Fraxtal's FRAX arrives as FXS, a token on Ethereum
   await expect(row('Fraxtal')).toContainText(' FXS');
-  await expect(row('Abstract').locator('.ap-claim-steps li.done')).toHaveCount(3);
+  await expect(row('Reya').locator('.ap-claim-steps li.done')).toHaveCount(3);
   // Claimed: it leaves the list by itself, no Remove to press
-  await expect(row('Abstract')).toContainText('It leaves this list in a few minutes.');
-  await expect(row('Abstract').getByRole('button', { name: 'Remove' })).toHaveCount(0);
+  await expect(row('Reya')).toContainText('It leaves this list in a few minutes.');
+  await expect(row('Reya').getByRole('button', { name: 'Remove' })).toHaveCount(0);
   const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('zd.pending-claims.v1') ?? '[]') as Array<{ chainName: string; doneAt?: number }>);
-  expect(stored.filter((c) => c.doneAt !== undefined).map((c) => c.chainName)).toEqual(['Abstract']);
+  expect(stored.filter((c) => c.doneAt !== undefined).map((c) => c.chainName)).toEqual(['Reya']);
   if (process.env.SHOT) {
     await page.screenshot({ path: process.env.SHOT.replace('.png', '-tab.png'), fullPage: true });
     await page.setViewportSize({ width: 390, height: 844 });
@@ -173,15 +173,15 @@ test('several withdrawals: each shows its steps and what is next; the tab counts
 
 test('a claimed withdrawal leaves the list by itself 10 minutes after the page first sees it claimed', async ({ page }) => {
   await page.clock.install();
-  await openWithClaims(page, ['nova waiting', 'abstract claimed']);
+  await openWithClaims(page, ['nova waiting', 'reya claimed']);
   const tab = page.getByRole('tab', { name: /Waiting to be claimed/ });
   await tab.click();
   const card = page.getByRole('region', { name: 'Waiting to be claimed' });
-  await expect(card.locator('.ap-claim', { hasText: 'Abstract' })).toContainText('It leaves this list in a few minutes.', { timeout: 20_000 });
+  await expect(card.locator('.ap-claim', { hasText: 'Reya' })).toContainText('It leaves this list in a few minutes.', { timeout: 20_000 });
   await page.clock.fastForward('09:00');
-  await expect(card.locator('.ap-claim', { hasText: 'Abstract' })).toBeVisible();
+  await expect(card.locator('.ap-claim', { hasText: 'Reya' })).toBeVisible();
   await page.clock.fastForward('01:30');
-  await expect(card.locator('.ap-claim', { hasText: 'Abstract' })).toHaveCount(0);
+  await expect(card.locator('.ap-claim', { hasText: 'Reya' })).toHaveCount(0);
   await expect(card.locator('.ap-claim', { hasText: 'Arbitrum Nova' })).toBeVisible();
   // And from the store, so a reload does not bring it back
   const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('zd.pending-claims.v1') ?? '[]') as Array<{ chainName: string }>);

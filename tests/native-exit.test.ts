@@ -15,21 +15,19 @@ const FROM = '0x1111111111111111111111111111111111111111';
 const TO = '0x2222222222222222222222222222222222222222';
 const STRANGER = '0x3333333333333333333333333333333333333333';
 const NOVA = 42170;
-const ABSTRACT = 2741;
+const OPBNB = 204;
+const ZKSYNC = 324;
 const RISE = 4153;
 
 const OP = parseAbi(['function bridgeETHTo(address _to, uint32 _minGasLimit, bytes _extraData) payable']);
 const ARB = parseAbi(['function withdrawEth(address destination) payable returns (uint256)']);
-const ZK = parseAbi(['function withdraw(address _l1Receiver) payable']);
 const opData = (to: string, gas = 200_000, extra: Hex = '0x') => encodeFunctionData({ abi: OP, functionName: 'bridgeETHTo', args: [to as Hex, gas, extra] });
 const arbData = (to: string) => encodeFunctionData({ abi: ARB, functionName: 'withdrawEth', args: [to as Hex] });
-const zkData = (to: string) => encodeFunctionData({ abi: ZK, functionName: 'withdraw', args: [to as Hex] });
 
 describe('checkNativeCall', () => {
   it('accepts each stack\'s withdrawal to the recipient, on Ethereum', () => {
     expect(() => checkNativeCall(RISE, 1, NATIVE_BRIDGE_CONTRACT.op, opData(TO), TO)).not.toThrow();
     expect(() => checkNativeCall(NOVA, 1, NATIVE_BRIDGE_CONTRACT.arb, arbData(TO), TO)).not.toThrow();
-    expect(() => checkNativeCall(ABSTRACT, 1, NATIVE_BRIDGE_CONTRACT.zk, zkData(TO), TO)).not.toThrow();
   });
 
   const refusals: Array<[string, () => void]> = [
@@ -78,16 +76,17 @@ describe('verifyPlan: own-bridge plans', () => {
     expect(() => verifyPlan(arbPlan({ data: arbData(STRANGER) }), ctx())).toThrow(/pays someone else/);
   });
 
-  it('accepts a ZK withdrawal paid through the paymaster', () => {
-    const paymaster = ZK_PAYMASTERS[ABSTRACT]!;
+  it('refuses an own-bridge plan on a ZK-stack chain: zkSync Era and Lens have none here (Abstract had, closed 2026-12-15)', () => {
+    const paymaster = ZK_PAYMASTERS[ZKSYNC]!;
+    const withdraw = encodeFunctionData({ abi: parseAbi(['function withdraw(address _l1Receiver) payable']), functionName: 'withdraw', args: [TO] });
     const pm = { paymaster, paymasterInput: `0x8c5a3445${'0'.repeat(64)}`, gasPerPubdata: '800' };
     const gasFee = 10n ** 14n;
     const value = BALANCE - FEE - gasFee;
     const plan: DirectPlan = {
-      chainId: ABSTRACT, route: 'native', requestId: null, receive: value.toString(), fee: FEE.toString(), gasFee: gasFee.toString(), balance: BALANCE.toString(),
-      txs: [tx({ kind: 'fee', to: paymaster, value: (FEE + gasFee).toString(), gas: '50000', ...pm }), tx({ nonce: 1, to: NATIVE_BRIDGE_CONTRACT.zk, data: zkData(TO), value: value.toString(), gas: '50000', ...pm })],
+      chainId: ZKSYNC, route: 'native', requestId: null, receive: value.toString(), fee: FEE.toString(), gasFee: gasFee.toString(), balance: BALANCE.toString(),
+      txs: [tx({ kind: 'fee', to: paymaster, value: (FEE + gasFee).toString(), gas: '50000', ...pm }), tx({ nonce: 1, to: '0x000000000000000000000000000000000000800A', data: withdraw, value: value.toString(), gas: '50000', ...pm })],
     };
-    expect(verifyPlan(plan, ctx({ chainId: ABSTRACT }))).toEqual({ native: true });
+    expect(() => verifyPlan(plan, ctx({ chainId: ZKSYNC }))).toThrow(/no own bridge this page knows/);
   });
 });
 
@@ -96,14 +95,14 @@ describe('groupOf: the claim group', () => {
 
   it('takes a chain with its own bridge only when nothing else takes it out', () => {
     expect(groupOf(chain(NOVA), { gas: false }, 8453)).toBe('claim');
-    expect(groupOf(chain(ABSTRACT, { direct: true }), { gas: false }, 8453)).toBe('claim');
+    expect(groupOf(chain(OPBNB, { direct: true }), { gas: false }, 8453)).toBe('claim');
   });
 
   it('leaves it where a bridge, another destination or a minimum still applies', () => {
     expect(groupOf(chain(NOVA), { gas: true }, 8453)).toBe('gas');
     expect(groupOf(chain(RISE), { gas: false, notToDestination: true }, 8453)).toBe('elsewhere');
-    expect(groupOf(chain(ABSTRACT, { direct: true }), { gas: false, minimum: 10n }, 8453)).toBe('gas');
-    expect(groupOf(chain(ABSTRACT, { direct: true }), { gas: null }, 8453)).toBe('gas');
+    expect(groupOf(chain(OPBNB, { direct: true }), { gas: false, minimum: 10n }, 8453)).toBe('gas');
+    expect(groupOf(chain(OPBNB, { direct: true }), { gas: null }, 8453)).toBe('gas');
     // No own bridge: stays on its chain
     expect(groupOf(chain(8217), { gas: false }, 8453)).toBe('own-chain');
   });
@@ -124,7 +123,6 @@ describe('steps, costs and dates', () => {
     // OP stack: a prove (450k) and a claim (250k: our Blast claims used 244k)
     expect(claimCostWei(NATIVE_EXITS[RISE]!, 1n)).toBe(700_000n);
     expect(claimCostWei(NATIVE_EXITS[NOVA]!, 2n)).toBe(300_000n);
-    expect(claimCostWei(NATIVE_EXITS[ABSTRACT]!, 1n)).toBe(190_000n);
   });
 
   it('starts a closing chain early enough for every step that reads it', () => {
@@ -176,8 +174,8 @@ describe('pending claims (this browser only)', () => {
     expect(JSON.parse(store['zd.pending-claims.v1']!).map((c: PendingClaim) => c.txHash)).toEqual(['0xb2']);
   });
 
-  it('drops unknown chains and survives broken storage', () => {
-    store['zd.pending-claims.v1'] = JSON.stringify([claim({ chainId: 8453 }), claim()]);
+  it('drops unknown and removed chains, and survives broken storage', () => {
+    store['zd.pending-claims.v1'] = JSON.stringify([claim({ chainId: 8453 }), claim({ chainId: 2741, chainName: 'Abstract' }), claim()]);
     expect(pendingClaimsOf(FROM)).toHaveLength(1);
     store['zd.pending-claims.v1'] = '{not json';
     expect(pendingClaimsOf(FROM)).toEqual([]);
