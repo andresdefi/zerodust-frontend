@@ -317,9 +317,11 @@ function telosLeftoverPlan(nonce: number) {
  * Gas.zip from Kaia while short of liquidity on Base; other chains quote.
  * `onlyTo`: the direct chain's bridges reach only this chain; any other answers
  * "unknown" (as Gas.zip's "Please Try Again" does for Lens to Base);
+ * `limited`: this visitor is over the API's limit for so many seconds (route checks and quotes
+ *   answer 429 with Retry-After); `refused` in the result counts those answers;
  * `hiccups`: the first route checks answer "unknown", then the real answer
  */
-export async function mockNetwork(page: Page, user: Address, opts: { direct?: boolean; monad?: boolean; tamper?: boolean; onlyTo?: number; hiccups?: number; mitosis?: boolean; endurance?: boolean; telos?: boolean; tooSmall?: 'direct' | 'check' | 'sweep'; paused?: boolean; timings?: unknown; metamaskSmartAccount?: boolean; scam?: string[]; scamCheckDown?: boolean; unchecked?: number; closing?: Record<number, 'closing' | 'cutoff'>; nova?: boolean; fraxtal?: boolean; taiko?: boolean; opbnb?: boolean | 'native'; xlayer?: boolean; busyTo?: number } = {}) {
+export async function mockNetwork(page: Page, user: Address, opts: { direct?: boolean; monad?: boolean; tamper?: boolean; onlyTo?: number; hiccups?: number; mitosis?: boolean; endurance?: boolean; telos?: boolean; tooSmall?: 'direct' | 'check' | 'sweep'; paused?: boolean; timings?: unknown; metamaskSmartAccount?: boolean; scam?: string[]; scamCheckDown?: boolean; unchecked?: number; closing?: Record<number, 'closing' | 'cutoff'>; nova?: boolean; fraxtal?: boolean; taiko?: boolean; opbnb?: boolean | 'native'; xlayer?: boolean; busyTo?: number; limited?: number } = {}) {
   const chains = [...CHAINS, ...(opts.mitosis ? [MITOSIS_CHAIN] : []), ...(opts.endurance ? [ENDURANCE_CHAIN] : []), ...(opts.nova ? [NOVA_CHAIN] : []), ...(opts.fraxtal ? [FRAXTAL_CHAIN] : []), ...(opts.taiko ? [TAIKO_CHAIN] : []), ...(opts.opbnb ? [BSC_CHAIN] : []), ...(opts.xlayer ? [XLAYER_CHAIN] : [])];
   const funded = [...FUNDED, ...(opts.mitosis ? [MITOSIS] : []), ...(opts.endurance ? [ENDURANCE] : []), ...(opts.nova ? [NOVA] : []), ...(opts.fraxtal ? [FRAXTAL] : []), ...(opts.taiko ? [TAIKO] : []), ...(opts.xlayer ? [XLAYER] : []), ...(opts.unchecked !== undefined ? [42161] : [])];
   // Chains that announced their shutdown, as GET /chains and /direct/chains report them
@@ -331,6 +333,9 @@ export async function mockNetwork(page: Page, user: Address, opts: { direct?: bo
   // Arbitrum's RPCs miss the deadline on this many balance reads, then answer with its (hidden) balance
   let uncheckedLeft = opts.unchecked ?? 0;
   let hiccups = opts.hiccups ?? 0;
+  /** When the API's limit lets this visitor in again (from the first limited request), and the 429s until then */
+  let limitedUntil: number | undefined;
+  const refused: string[] = [];
   /** The funded direct chain, if any */
   const DIRECT = opts.opbnb ? OPBNB : opts.telos ? TELOS : opts.monad ? MONAD : AVAX;
   const DIRECT_BALANCE = opts.opbnb ? OPBNB_BALANCE : opts.telos ? TELOS_BALANCE : opts.monad ? MONAD_BALANCE : AVAX_BALANCE;
@@ -366,6 +371,18 @@ export async function mockNetwork(page: Page, user: Address, opts: { direct?: bo
   await page.route(`${API}/**`, async (route) => {
     const url = new URL(route.request().url());
     const path = url.pathname;
+    if (opts.limited && (path === '/direct/route' || path === '/quote')) {
+      limitedUntil ??= Date.now() + opts.limited * 1000;
+      const left = limitedUntil - Date.now();
+      if (left > 0) {
+        refused.push(path);
+        return route.fulfill({
+          status: 429, contentType: 'application/json',
+          headers: { 'access-control-allow-origin': '*', 'access-control-expose-headers': 'Retry-After', 'retry-after': String(Math.ceil(left / 1000)) },
+          body: JSON.stringify({ error: 'Too Many Requests', message: 'You are requesting quotes too quickly. Maximum 60 quotes per minute.', statusCode: 429 }),
+        });
+      }
+    }
     if (path === '/chains') {
       return json(route, {
         chains: chains.map((c) => ({
@@ -603,7 +620,7 @@ export async function mockNetwork(page: Page, user: Address, opts: { direct?: bo
     route.abort('blockedbyclient')
   );
 
-  return { swept, sent, reports, quoted, closings, routeChecks, relayAsks };
+  return { swept, sent, reports, quoted, closings, routeChecks, relayAsks, refused };
 }
 
 /** Watches a page for the key anywhere it must never be: requests, the console, the DOM, input values, storage */

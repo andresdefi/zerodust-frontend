@@ -85,6 +85,21 @@ test('a key sweep keeps a MetaMask smart account: the closing authorization goes
   expect(net.closings).toEqual([METAMASK_DELEGATE]);
 });
 
+// A reload starts the page's own pacing over, the API's limit does not (2026-12-19)
+test('over the API\'s limit: the rows wait and then show their quotes, never "Bridges not answering"', async ({ page }) => {
+  const user = privateKeyToAccount(generatePrivateKey()).address;
+  const { refused } = await mockNetwork(page, user, { direct: true, limited: 12 });
+  await page.goto(`/address/${user}`);
+  const gas = page.locator('section.ap-grp', { has: page.getByRole('heading', { name: 'Arrives as gas on Base' }) });
+  await expect.poll(() => refused.length).toBeGreaterThan(0);
+  await page.waitForTimeout(8000);
+  await expect(gas).not.toContainText('Bridges not answering');
+  await expect(gas.locator('.ap-row')).toHaveCount(2);
+  await expect(gas.locator('.ap-recv', { hasText: 'ETH' })).toHaveCount(2, { timeout: 20_000 });
+  // The few already on their way when the first refusal came, not one per chain and retry
+  expect(refused.length).toBeLessThanOrEqual(4);
+});
+
 test('home: the search opens the address page; a bad entry says why', async ({ page }) => {
   const user = privateKeyToAccount(generatePrivateKey()).address;
   await mockNetwork(page, user);

@@ -2,7 +2,7 @@ import { parseAbi } from 'viem';
 import { API_URL } from '../sweep/constants';
 import type { Closing } from '../address/closing';
 import type { L1Formula } from './l1fee';
-import { pacer, reuse } from '../lib/pace';
+import { paced, reuse } from '../lib/pace';
 import { REQUEST_TIMEOUT_MS } from '../lib/deadline';
 
 // Direct chains: no EIP-7702 in ZeroDust, swept by the wallet itself with
@@ -229,11 +229,11 @@ export interface Target {
   recipient: string;
 }
 
-async function get<T>(path: string, params?: Record<string, string | number | undefined>): Promise<T> {
+async function get<T>(path: string, params?: Record<string, string | number | undefined>, send: (ask: () => Promise<Response>) => Promise<Response> = (ask) => ask()): Promise<T> {
   const query = params
     ? `?${new URLSearchParams(Object.entries(params).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)]))}`
     : '';
-  const res = await fetch(`${API_URL}/direct/${path}${query}`, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+  const res = await send(() => fetch(`${API_URL}/direct/${path}${query}`, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) }));
   const body = (await res.json()) as T & { error?: string; message?: string };
   if (!res.ok) throw new Error(body.error ?? body.message ?? `HTTP ${res.status}`);
   return body;
@@ -254,15 +254,12 @@ export const relayBusy = (r: { reason?: string } | object) => 'reason' in r && t
 export type RouteAnswer = { available: boolean | null; exit?: boolean; reason?: string; minimumBalanceWei?: string; bridge?: string; bridgeFeeWei?: string };
 
 /** Below the API's 60 route checks a minute per visitor (quoteRateLimitConfig) */
-const routeSlot = pacer(50, 60_000);
+const routePace = paced(50, 60_000);
 /** The address page's answers serve the sweep dialog too; an unknown route is asked again */
 const routeAnswers = reuse<RouteAnswer>(30_000, (a) => a.available !== null);
 
 export const directRoute = (t: Target): Promise<RouteAnswer> =>
-  routeAnswers(`${t.chainId}:${t.toChainId}:${t.from}:${t.recipient}`.toLowerCase(), async () => {
-    await routeSlot();
-    return get<RouteAnswer>('route', { ...t });
-  });
+  routeAnswers(`${t.chainId}:${t.toChainId}:${t.from}:${t.recipient}`.toLowerCase(), () => get<RouteAnswer>('route', { ...t }, routePace));
 
 /** bridge 'native': the chain's own bridge to Ethereum (sweep/native.ts), only where no other route exists */
 export const preparePlan = (t: Target & { mode: Exclude<PlanMode, 'exit'>; feePaidTx?: string; bridge?: 'native' }) =>

@@ -7,7 +7,7 @@ import { ZeroDust } from '@zerodust/sdk';
 import { DIRECT_RPC_URLS, RPC_URLS } from '../chains/rpcs';
 import { directBalances, directChains, directRoute, preparePlan, relayBusy } from '../direct/plan';
 import { OFFLINE } from '../lib/env';
-import { pacer, reuse } from '../lib/pace';
+import { paced, reuse } from '../lib/pace';
 import { inPool } from '../lib/pool';
 import { API_URL } from '../sweep/constants';
 import type { AddressChain, ChainRoutes, FixedFee } from './groups';
@@ -367,7 +367,7 @@ export function useEstimates(address: Address | null, rows: AddressRow[], destin
  */
 type Estimated = { estimatedReceive: string; bridge?: { displayName?: string } };
 /** Below the API's 60 quotes a minute per visitor (quoteRateLimitConfig) */
-const estimateSlot = pacer(50, 60_000);
+const estimatePace = paced(50, 60_000);
 /**
  * The same chain asked again within 30 s (a re-render, or every chain re-estimated once the route
  * checks name another chain for one) shares one answer, as the API repeats it for 30 s anyway
@@ -379,8 +379,7 @@ function estimateQuote(p: { fromChainId: number; toChainId: number; userAddress:
   const query = new URLSearchParams({ fromChainId: String(p.fromChainId), toChainId: String(p.toChainId), userAddress: p.userAddress, destination: p.destination, estimate: 'true', ...(OFFLINE ? { relay: 'off' } : {}) });
   const url = `${API_URL}/quote?${query}`;
   return estimates(url, async () => {
-    await estimateSlot();
-    const res = await fetch(url);
+    const res = await estimatePace(() => fetch(url));
     const body = (await res.json().catch(() => ({}))) as { estimatedReceive?: string; bridge?: { displayName?: string }; error?: string; code?: string };
     if (!res.ok || body.estimatedReceive === undefined) throw Object.assign(new Error(body.error ?? 'No quote'), body.code ? { code: body.code } : {});
     return { estimatedReceive: body.estimatedReceive, ...(body.bridge ? { bridge: body.bridge } : {}) };
