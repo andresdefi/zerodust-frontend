@@ -599,7 +599,7 @@ function ChainRow({ row, group, selected, keyOnly, onToggle, onSweep, onGive, de
   if (group === 'gas') {
     if (destination === null) route = { text: 'Choose a chain', tone: 'plain' };
     else if (minimum !== undefined) route = { text: 'Below the minimum', tone: 'warn', title: tooSmallText(minimum, row) };
-    else if (unknownRoute && !estimate?.receive) route = { text: 'Bridges not answering', tone: 'warn', title: 'No bridge confirmed or refused a route just now. Try again in a few minutes.' };
+    else if ((unknownRoute || estimate?.timedOut) && !estimate?.receive) route = { text: 'Bridges not answering', tone: 'warn', title: 'No bridge confirmed or refused a route just now. Try again in a few minutes.' };
     else if (estimate?.error) {
       const least = minimumOf(estimate.error, row.decimals);
       route = least !== null || /too (small|low)|minimum/i.test(estimate.error)
