@@ -39,6 +39,10 @@ export const CHAINS = [
 /** Chains the test wallet holds a balance on */
 export const FUNDED = [8453, 10, 534352];
 
+/** More ordinary chains, for a wallet with a long list (`many`) */
+const MORE_CHAINS = ([[1, 'Ethereum'], [130, 'Unichain'], [59144, 'Linea'], [57073, 'Ink'], [1868, 'Soneium'], [480, 'World Chain'], [81457, 'Blast'], [34443, 'Mode'], [7777777, 'Zora'], [252525, 'Test Chain A'], [252526, 'Test Chain B'], [252527, 'Test Chain C'], [252528, 'Test Chain D'], [252529, 'Test Chain E']] as const)
+  .map(([chainId, name]) => ({ chainId, name, nativeToken: 'ETH', explorerUrl: 'https://example.org', available: true }));
+
 /** Arbitrum Nova: no bridge takes it out, only its own bridge to Ethereum (claimed there later) */
 export const NOVA = 42170;
 const NOVA_CHAIN = { chainId: NOVA, name: 'Arbitrum Nova', nativeToken: 'ETH', explorerUrl: 'https://nova.arbiscan.io', available: false };
@@ -322,9 +326,10 @@ function telosLeftoverPlan(nonce: number) {
  *   answer 429 with Retry-After); `refused` in the result counts those answers;
  * `hiccups`: the first route checks answer "unknown", then the real answer
  */
-export async function mockNetwork(page: Page, user: Address, opts: { direct?: boolean; monad?: boolean; tamper?: boolean; onlyTo?: number; hiccups?: number; mitosis?: boolean; endurance?: boolean; telos?: boolean; tooSmall?: 'direct' | 'check' | 'sweep'; paused?: boolean; timings?: unknown; metamaskSmartAccount?: boolean; scam?: string[]; scamCheckDown?: boolean; unchecked?: number; closing?: Record<number, 'closing' | 'cutoff'>; nova?: boolean; fraxtal?: boolean; taiko?: boolean; opbnb?: boolean | 'native'; xlayer?: boolean; busyTo?: number; silentFrom?: number; limited?: number } = {}) {
-  const chains = [...CHAINS, ...(opts.mitosis ? [MITOSIS_CHAIN] : []), ...(opts.endurance ? [ENDURANCE_CHAIN] : []), ...(opts.nova ? [NOVA_CHAIN] : []), ...(opts.fraxtal ? [FRAXTAL_CHAIN] : []), ...(opts.taiko ? [TAIKO_CHAIN] : []), ...(opts.opbnb ? [BSC_CHAIN] : []), ...(opts.xlayer ? [XLAYER_CHAIN] : [])];
-  const funded = [...FUNDED, ...(opts.mitosis ? [MITOSIS] : []), ...(opts.endurance ? [ENDURANCE] : []), ...(opts.nova ? [NOVA] : []), ...(opts.fraxtal ? [FRAXTAL] : []), ...(opts.taiko ? [TAIKO] : []), ...(opts.xlayer ? [XLAYER] : []), ...(opts.unchecked !== undefined ? [42161] : [])];
+export async function mockNetwork(page: Page, user: Address, opts: { direct?: boolean; monad?: boolean; tamper?: boolean; onlyTo?: number; hiccups?: number; mitosis?: boolean; endurance?: boolean; telos?: boolean; tooSmall?: 'direct' | 'check' | 'sweep'; paused?: boolean; timings?: unknown; metamaskSmartAccount?: boolean; scam?: string[]; scamCheckDown?: boolean; unchecked?: number; closing?: Record<number, 'closing' | 'cutoff'>; nova?: boolean; fraxtal?: boolean; taiko?: boolean; opbnb?: boolean | 'native'; xlayer?: boolean; busyTo?: number; silentFrom?: number; limited?: number; many?: number } = {}) {
+  const more = MORE_CHAINS.slice(0, opts.many ?? 0);
+  const chains = [...CHAINS, ...(opts.mitosis ? [MITOSIS_CHAIN] : []), ...(opts.endurance ? [ENDURANCE_CHAIN] : []), ...(opts.nova ? [NOVA_CHAIN] : []), ...(opts.fraxtal ? [FRAXTAL_CHAIN] : []), ...(opts.taiko ? [TAIKO_CHAIN] : []), ...(opts.opbnb ? [BSC_CHAIN] : []), ...(opts.xlayer ? [XLAYER_CHAIN] : []), ...more];
+  const funded = [...FUNDED, ...(opts.mitosis ? [MITOSIS] : []), ...(opts.endurance ? [ENDURANCE] : []), ...(opts.nova ? [NOVA] : []), ...(opts.fraxtal ? [FRAXTAL] : []), ...(opts.taiko ? [TAIKO] : []), ...(opts.xlayer ? [XLAYER] : []), ...(opts.unchecked !== undefined ? [42161] : []), ...more.map((c) => c.chainId)];
   // Chains that announced their shutdown, as GET /chains and /direct/chains report them
   const closingOf = (chainId: number, name: string) => {
     const stage = opts.closing?.[chainId];
@@ -420,7 +425,7 @@ export async function mockNetwork(page: Page, user: Address, opts: { direct?: bo
       if (from === MITOSIS) {
         return json(route, { fromChainId: from, destinations: [{ chainId: 56, name: 'BNB Chain', nativeSymbol: 'BNB', nativeDecimals: 18, bridges: ['hyperlane'], zerodustChain: true }] });
       }
-      return json(route, { fromChainId: from, destinations: CHAINS.filter((c) => c.chainId !== from).map((c) => ({ chainId: c.chainId, name: c.name, nativeSymbol: 'ETH', nativeDecimals: 18, bridges: ['relay'], zerodustChain: true })) });
+      return json(route, { fromChainId: from, destinations: [...CHAINS, ...more].filter((c) => c.chainId !== from).map((c) => ({ chainId: c.chainId, name: c.name, nativeSymbol: 'ETH', nativeDecimals: 18, bridges: ['relay'], zerodustChain: true })) });
     }
     if (path === '/bridges/timing') return json(route, opts.timings ?? { routes: {}, pairs: {} });
     if (path === '/prices') return json(route, { prices: { ETH: 2697.86, MITO: 0.0158, ACE: 0.18 } });

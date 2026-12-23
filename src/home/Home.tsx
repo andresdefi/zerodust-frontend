@@ -4,7 +4,7 @@ import { EyeIcon, ShieldIcon } from '../components/icons';
 import { OFFLINE, SITE } from '../lib/env';
 
 // The landing page (approved design, 2026-10-08): a ledger reading exactly zero, the
-// search, before and after one sweep, three ways to reach zero, why a key is safe here.
+// search, why a key is safe here, when it helps, before and after one sweep.
 // Copy is provisional: the redesign rewrites it.
 
 const LOGOS: Array<[number, string]> = [
@@ -24,18 +24,14 @@ const EXAMPLE: Array<[number, string, string]> = [
 export interface SiteCounts {
   /** Chains ZeroDust pays the gas on */
   sponsored: number;
-  /** Of those, the ones MetaMask can sweep without the key */
-  metamask: number;
   /** Chains swept by the wallet's own exact transactions */
   direct: number;
-  /** Chains a sweep can land on */
-  destinations: number;
 }
 
-/** The counts on 2026-10-18: in the prerendered home page, and shown until the API answers */
-export const SITE_COUNTS: SiteCounts = { sponsored: 56, metamask: 16, direct: 22, destinations: 103 };
+/** The counts on 2026-12-23: in the prerendered home page, and shown until the API answers */
+export const SITE_COUNTS: SiteCounts = { sponsored: 55, direct: 18 };
 
-export function Home({ counts, onMetaMask, metaMaskError }: { counts: SiteCounts; onMetaMask: () => void; metaMaskError: string | null }) {
+export function Home({ counts, metaMaskError }: { counts: SiteCounts; metaMaskError: string | null }) {
   const { query, setQuery, submit } = useAddressSearch();
   const chainCount = counts.sponsored + counts.direct;
   return (
@@ -57,11 +53,23 @@ export function Home({ counts, onMetaMask, metaMaskError }: { counts: SiteCounts
         <p className="hm-readonly"><EyeIcon />Read-only. A lookup needs no wallet and signs nothing.</p>
         {OFFLINE
           ? <p className="hm-or">You are running the offline page from your own disk. Check for a newer version at <a href={`${SITE}/offline`}>zerodust.xyz/offline</a>.</p>
-          : <p className="hm-or hm-sweepwith"><b>To sweep:</b> <button type="button" className="linkbtn" onClick={onMetaMask}>connect MetaMask</button> (no key, {counts.metamask} chains) or use the wallet's key (all {chainCount} chains).</p>}
+          : <p className="hm-or hm-sweepwith"><b>To sweep, you need the wallet's private key.</b> Sweeping with MetaMask fails right now because of a bug in MetaMask.</p>}
         {metaMaskError && <p className="hm-error" role="alert">{metaMaskError}</p>}
         <div className="hm-logos">
           {LOGOS.map(([id, name]) => <ChainIcon key={id} chainId={id} name={name} size={28} />)}
           <span>{chainCount > LOGOS.length ? `+${chainCount - LOGOS.length} more · ${chainCount} chains` : `${chainCount} chains`}</span>
+        </div>
+      </section>
+
+      <section className="hm-block hm-trust">
+        <h2>Built to be trusted with a key</h2>
+        <div className="hm-safe">
+          {OFFLINE
+            ? <p><ShieldIcon /><span><b>The key stays in this file.</b> Never sent, never stored. Only signatures leave it.</span></p>
+            : <p><ShieldIcon /><span><b>The key stays on this page.</b> Never sent, never stored. Or download the <a href={`${SITE}/offline`}>offline page</a> and run it yourself.</span></p>}
+          <p><ShieldIcon /><span><b>Your signature names the destination.</b> Funds can only go to the address and chain you approved.</span></p>
+          <p><ShieldIcon /><span><b>You confirm every sweep.</b> You see each chain and what arrives before anything is sent.</span></p>
+          <p><ShieldIcon /><span><b>Open source, every line.</b> Contracts, SDK and this site are public, and the page you load is hash-checked.</span></p>
         </div>
       </section>
 
@@ -99,30 +107,6 @@ export function Home({ counts, onMetaMask, metaMaskError }: { counts: SiteCounts
             ))}
             <div className="hm-prow hm-more"><span>+3 more at 0</span></div>
           </div>
-        </div>
-      </section>
-
-      <section className="hm-band">
-        <div className="hm-block">
-          <p className="hm-eyebrow">Why it works where a "max" send doesn't</p>
-          <h2>Three ways to reach zero</h2>
-          <div className="hm-ways">
-            <div className="hm-way"><p className="hm-count">{counts.sponsored}<small>chains</small></p><b>ZeroDust pays the gas</b><p>For one sweep, your wallet lets ZeroDust's contract move its balance and pay the gas. The gas comes out of the fee, so nothing is left behind, and the permission is removed right after.</p><p className="hm-tags"><span className="tag">Key</span><span className="tag ok">MetaMask on {counts.metamask}</span></p></div>
-            <div className="hm-way"><p className="hm-count">{counts.direct}<small>chains</small></p><b>Worked out to the wei</b><p>Where ZeroDust can't pay the gas, it calculates the exact gas and fee, so your one signed transaction spends the balance to the last wei. A wallet's "max" guesses the gas and leaves the rest behind.</p><p className="hm-tags"><span className="tag">Key</span></p></div>
-            <div className="hm-way"><p className="hm-count">{counts.destinations}<small>destinations</small></p><b>It lands where you want</b><p>Same chain or another one: the bridge with the best quote carries it, and you get links to both: the one that left and the one that arrived.</p><p className="hm-tags"><span className="tag">Relay</span><span className="tag">Gas.zip</span><span className="tag">Across</span><span className="tag">Stargate</span></p></div>
-          </div>
-        </div>
-      </section>
-
-      <section className="hm-block">
-        <h2>Built to be trusted with a key</h2>
-        <div className="hm-safe">
-          {!OFFLINE && <p><ShieldIcon /><span><b>No key needed on {counts.metamask} chains.</b> MetaMask grants a one-time permission per chain; the key never leaves it.</span></p>}
-          {OFFLINE
-            ? <p><ShieldIcon /><span><b>The key stays in this file.</b> Never sent, never stored. Only signatures leave it.</span></p>
-            : <p><ShieldIcon /><span><b>The key stays on this page.</b> Never sent, never stored. Or download the <a href={`${SITE}/offline`}>offline page</a> and run it yourself.</span></p>}
-          <p><ShieldIcon /><span><b>Your signature names the destination.</b> Funds can only go to the address and chain you approved.</span></p>
-          <p><ShieldIcon /><span><b>Open source, every line.</b> Contracts, SDK and this site are public, and the page you load is hash-checked.</span></p>
         </div>
       </section>
     </main>

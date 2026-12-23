@@ -120,18 +120,18 @@ export function SweepWithDialog({ open, plan, address, session, onWallet, onClos
         <>
           <p className="lead">Pick how to sign. Nothing is sent until you confirm the next step.</p>
           <div className="zd-opts">
-            {covered.length > 0 && (
-              <button type="button" className="zd-opt" onClick={() => void connectWithMetaMask()} disabled={busy || paused}>
-                <span className="zd-opt-ic" aria-hidden="true">🦊</span>
-                <span className="zd-opt-t"><b>MetaMask</b><span>Covers {covered.length === n ? (n === 1 ? 'it' : `all ${n}`) : `${covered.length} of ${n}`} · the key never leaves MetaMask</span></span>
-                {/* Not "Recommended" while MetaMask's permission bug (13.55+, walletErrorText) blocks it */}
-                {(busy || session) && <span className="tag ok">{busy ? 'Connecting…' : 'Connected'}</span>}
-              </button>
-            )}
             <button type="button" className="zd-opt" onClick={() => { track('sweep-with-key'); setMode('key'); }} disabled={paused}>
               <span className="zd-opt-ic" aria-hidden="true">🔑</span>
               <span className="zd-opt-t"><b>Private key</b><span>Covers {n === 1 ? 'it' : `all ${n}`} · stays on this page, never sent</span></span>
             </button>
+            {covered.length > 0 && (
+              <button type="button" className="zd-opt" onClick={() => void connectWithMetaMask()} disabled={busy || paused}>
+                <span className="zd-opt-ic" aria-hidden="true">🦊</span>
+                <span className="zd-opt-t"><b>MetaMask</b><span>Covers {covered.length === n ? (n === 1 ? 'it' : `all ${n}`) : `${covered.length} of ${n}`} · fails right now because of a bug in MetaMask 13.55 and later</span></span>
+                {/* Not "Recommended" while MetaMask's permission bug (13.55+, walletErrorText) blocks it */}
+                {(busy || session) && <span className="tag ok">{busy ? 'Connecting…' : 'Connected'}</span>}
+              </button>
+            )}
           </div>
           {covered.length > 0 && left.length > 0 && (
             <p className="zd-note">With MetaMask, {left.map((c) => c.name).join(', ')} {left.length === 1 ? 'is' : 'are'} left for later: {left.length === 1 ? 'it needs' : 'they need'} the key. You can sweep {left.length === 1 ? 'it' : 'them'} afterwards, or use the offline page.</p>

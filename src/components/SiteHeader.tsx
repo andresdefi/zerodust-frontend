@@ -58,9 +58,9 @@ export function SiteHeader({ search = true, onMetaMask, metaMaskBusy = false, ac
             <span className="mono">{shortAddress(account)}</span>
           </a>
         ) : (
-          <button type="button" className="btn btn-ink hdr-mm" onClick={onMetaMask} disabled={metaMaskBusy}>
-            <span className="hdr-mm-long">{metaMaskBusy ? 'Connecting…' : 'Connect MetaMask'}</span>
-            <span className="hdr-mm-short">{metaMaskBusy ? '…' : 'Connect'}</span>
+          // Quiet while MetaMask's own bug stops it sweeping (metamask-extension #47707): it opens your wallet's page
+          <button type="button" className="btn btn-ghost hdr-mm" onClick={onMetaMask} disabled={metaMaskBusy} aria-label={metaMaskBusy ? undefined : 'Connect MetaMask'}>
+            {metaMaskBusy ? 'Connecting…' : 'Connect'}
           </button>
         )}
       </nav>

@@ -53,7 +53,8 @@ async function openWithMetaMask(page: Page, refuse: { method: string; code: numb
   await fakeMetaMask(page, user, refuse);
   await page.goto(`/address/${user}`);
   await expect(page.locator('section.ap-grp').first()).toBeVisible();
-  await group(page, 'Arrives as gas on Base').getByRole('button', { name: 'Sweep Optimism' }).click();
+  await group(page, 'Arrives as gas on Base').getByRole('button', { name: 'Details for Optimism' }).click();
+  await page.getByRole('button', { name: 'Sweep only Optimism' }).click();
   await page.getByRole('dialog', { name: /chains? with/ }).getByRole('button', { name: /MetaMask/ }).click();
   return net;
 }
@@ -84,7 +85,7 @@ test("MetaMask's 4100 permission bug is named as MetaMask's and points to the ke
   await expect.poll(() => reports.length).toBe(1);
   expect(reports[0]).toMatchObject({ outcome: 'failed', failureKind: 'try-again', mode: 'permission' });
   // Sweeping again offers the key
-  await group(page, 'Arrives as gas on Base').getByRole('button', { name: 'Sweep 1 chain' }).click();
+  await page.locator('.ap-sticky').getByRole('button', { name: 'Sweep 1 chain' }).click();
   await expect(page.getByRole('dialog', { name: /chains? with/ }).getByRole('button', { name: /Private key/ })).toBeVisible();
 });
 

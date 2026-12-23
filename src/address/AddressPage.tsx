@@ -5,16 +5,17 @@ import { deliversOnlyToSender } from '@zerodust/sdk';
 import { ChainIcon } from '../components/ChainIcon';
 import { DestinationPicker } from '../components/DestinationPicker';
 import { formatAmount, formatUsd, listNames, shortAddress } from '../lib/format';
-import { groupChains, groupOf, groupText, tokenRouteOf, type FixedFee, type GroupKey } from './groups';
-import { nativeExitOf, parentOf, pendingClaimsOf, waitText } from '../sweep/native';
+import { groupChains, groupOf, groupText, tokenRouteOf, type GroupKey } from './groups';
+import { rowInfo, type RowInfo } from './row-info';
+import { nativeExitOf, parentOf, pendingClaimsOf } from '../sweep/native';
 import { PendingClaims } from './PendingClaims';
 import { announcementHref, closesLong, closesShort, cutoffLong, stillSwept } from './closing';
-import { directRouteName, isListedScam, resolveName, useAddressData, useEstimates, useResolved, type AddressRow, type ChainOption, type Estimate } from './useAddress';
+import { isListedScam, resolveName, useAddressData, useEstimates, useResolved, type AddressRow, type ChainOption } from './useAddress';
 import { SweepSession, SweepWithDialog, type SessionStep, type SweepPlan } from './SweepSession';
 import type { RowState, Wallet } from '../sweep/sweep-types';
 import { FAILURE_LABEL, failureKind, minimumOf, tooSmallText } from '../sweep/outcome';
 import { reportText } from '../sweep/report';
-import { durationText, expectedTime, fetchTimings, NO_TIMINGS, type BridgeTimings, type ExpectedTime } from '../sweep/timing';
+import { expectedTime, fetchTimings, NO_TIMINGS, type BridgeTimings } from '../sweep/timing';
 import type { MetaMaskSession } from '../sweep/metamask';
 import { OFFLINE } from '../lib/env';
 
@@ -33,8 +34,10 @@ function forgetKey(idle: boolean) {
   window.location.reload();
 }
 
-/** A bridge keeping more than this share of a chain's value is flagged next to it */
-const BRIDGE_TAKES_FLAG = 0.5;
+/** A long group shows its largest balances first, and the rest on request (owner, 2026-12-23) */
+const ROWS_SHOWN = 8;
+/** Folding away one or two rows would save nothing */
+const ROWS_UNFOLDED = 10;
 
 function CopyButton({ text }: { text: string }) {
   const [done, setDone] = useState(false);
@@ -84,7 +87,8 @@ function Loaded({ address, name, session, onSession }: { address: Address; name:
 
   // One group at a time: picking a chain in another group starts a new selection there
   const [selection, setSelection] = useState<{ group: GroupKey; ids: Set<number> } | null>(null);
-  const activeGroup = selection?.group ?? groups.find((g) => g.key === 'gas')?.key ?? null;
+  // The gas group first; without one, the first group there is, with nothing ticked
+  const activeGroup = selection?.group ?? groups.find((g) => g.key === 'gas')?.key ?? groups[0]?.key ?? null;
   const active = groups.find((g) => g.key === activeGroup);
   const gasGroup = activeGroup === 'gas';
   // Both gas groups share the destination: quote them together
@@ -105,7 +109,7 @@ function Loaded({ address, name, session, onSession }: { address: Address; name:
   // A token route whose bridge pays only the sending wallet (Endurance) cannot reach another recipient
   const senderOnly = (c: AddressRow) => { const t = tokenRouteOf(c.chainId, destination); return !toSelf && t !== null && deliversOnlyToSender(c.chainId, t.toChainId); };
   const sweepable = (c: AddressRow) => { const r = data.routesOf(c.chainId); return !r.unknown && r.minimum === undefined && !senderOnly(c) && !estimates[c.chainId]?.error && !finished.has(c.chainId); };
-  const selectedIds = selection?.ids ?? new Set(active?.chains.filter(sweepable).map((c) => c.chainId) ?? []);
+  const selectedIds = selection?.ids ?? new Set(gasGroup ? active?.chains.filter(sweepable).map((c) => c.chainId) ?? [] : []);
 
   const toggle = (group: GroupKey, chainId: number) => {
     const ids = new Set(group === activeGroup ? selectedIds : []);
@@ -113,6 +117,11 @@ function Loaded({ address, name, session, onSession }: { address: Address; name:
     else ids.add(chainId);
     setSelection({ group, ids });
   };
+  // The other groups are one line each until opened; long ones show their largest balances first
+  const [opened, setOpened] = useState<Partial<Record<GroupKey, boolean>>>({});
+  const [unfolded, setUnfolded] = useState<Partial<Record<GroupKey, boolean>>>({});
+  const firstGroup = groups.find((g) => g.key === 'gas')?.key ?? groups[0]?.key;
+
   const toggleGroup = (group: GroupKey, chains: AddressRow[]) => {
     const all = group === activeGroup && chains.every((c) => selectedIds.has(c.chainId));
     setSelection({ group, ids: all ? new Set() : new Set(chains.map((c) => c.chainId)) });
@@ -198,27 +207,30 @@ function Loaded({ address, name, session, onSession }: { address: Address; name:
   return (
     <main className="ap">
       <section className="ap-card ap-acct">
-        <div className="ap-acct-main">
+        <div className="ap-acct-top">
           <h1>{name ?? shortAddress(address)} <CopyButton text={address} /></h1>
           <p className="ap-badges">
             {name && <span className="tag">{shortAddress(address)}</span>}
             {keyLoaded
               ? <span className="tag acc">Key loaded · <button type="button" className="linkbtn" onClick={() => forgetKey(false)} disabled={sweepingNow}>Forget it</button></span>
-              : OFFLINE ? <span className="tag">Offline page</span> : mmHere ? <span className="tag ok">MetaMask connected</span> : <span className="tag">Not connected</span>}
+              : OFFLINE ? <span className="tag">Offline page</span> : mmHere ? <span className="tag ok">MetaMask connected</span> : null}
           </p>
-          <p className="ap-links">
+          <details className="ap-links">
+            <summary>Explorers</summary>
             <a href={`https://etherscan.io/address/${address}`} target="_blank" rel="noreferrer">etherscan ↗</a>
             <a href={`https://debank.com/profile/${address}`} target="_blank" rel="noreferrer">debank ↗</a>
             <a href={`https://eth.blockscout.com/address/${address}`} target="_blank" rel="noreferrer">blockscout ↗</a>
-          </p>
+          </details>
         </div>
-        <dl className="ap-kpis">
-          <div><dt>Chains to sweep</dt><dd>{data.state === 'ready' ? leaving.length : '…'}</dd></div>
-          <div><dt>To sweep</dt><dd>{data.state === 'ready' ? formatUsd(toSweepUsd) || '$0.00' : '…'}</dd></div>
-          <div><dt>Groups</dt><dd>{data.state === 'ready' ? groups.length : '…'}</dd></div>
-        </dl>
+        <p className="ap-total">
+          {data.state === 'ready' ? <><b>{formatUsd(toSweepUsd) || '$0.00'}</b> to sweep on {chainCount(leaving.length)}</> : <b>…</b>}
+        </p>
+        <DestinationBar
+          address={address} recipient={recipient} destination={destination} destName={destName} isDefault={isDefault}
+          here={here} onPickChain={() => setPicking(true)}
+          onRecipient={(r) => { setRecipient(r); setSelection(null); }}
+        />
       </section>
-
 
       <div className="ap-tabbar">
         <div className="ap-tabs" role="tablist" aria-label="This address" onKeyDown={(e) => {
@@ -241,12 +253,6 @@ function Loaded({ address, name, session, onSession }: { address: Address; name:
       </div>
 
       <div role="tabpanel" id="ap-panel-balances" aria-labelledby="ap-tab-balances" hidden={tab !== 'balances'}>
-      <DestinationBar
-        address={address} recipient={recipient} destination={destination} destName={destName} isDefault={isDefault}
-        here={here} onPickChain={() => setPicking(true)}
-        onRecipient={(r) => { setRecipient(r); setSelection(null); }}
-      />
-
       {data.state === 'loading' && <div className="ap-state">Reading balances on every chain…</div>}
       {data.state === 'error' && <div className="ap-state" role="alert">{data.error}</div>}
       {data.state === 'ready' && data.unchecked.length > 0 && (
@@ -264,66 +270,88 @@ function Loaded({ address, name, session, onSession }: { address: Address; name:
 
       {groups.map((g) => {
         const relayedN = g.key === 'claim' ? g.chains.filter((c) => nativeExitOf(c.chainId)?.relayed).length : 0;
-        const text = groupText(g.key, destName, { keyOnly: g.chains.filter((c) => !OFFLINE && (!c.metamask || c.direct)).length, relayed: relayedN === 0 ? undefined : relayedN === g.chains.length ? 'all' : 'some',
+        const text = groupText(g.key, destName, { relayed: relayedN === 0 ? undefined : relayedN === g.chains.length ? 'all' : 'some',
           tokens: g.key === 'claim' ? g.chains.flatMap((c) => { const t = nativeExitOf(c.chainId)?.token; return t ? [{ chain: c.name, symbol: t.symbol }] : []; }) : undefined,
           parents: g.key === 'claim' ? g.chains.flatMap((c) => { const e = nativeExitOf(c.chainId); return e ? [{ chain: c.name, parent: parentOf(e).name, symbol: e.token?.symbol ?? parentOf(e).symbol }] : []; }) : undefined,
           claimHours: g.key === 'claim' ? g.chains.flatMap((c) => { const e = nativeExitOf(c.chainId); return e && !e.relayed ? [e.claimAfterHours] : []; }) : undefined });
         const isActive = g.key === activeGroup;
-        const chosen = isActive ? g.chains.filter((c) => selectedIds.has(c.chainId) && !finished.has(c.chainId)) : [];
+        const isOpen = opened[g.key] ?? (g.key === firstGroup || g.chains.some((c) => progressShown(progress.states[c.chainId], run !== null)));
         const subtotal = g.chains.reduce((s, c) => s + (c.usd ?? 0), 0);
         // Rows MetaMask cannot sweep say so where both kinds share a group (never offline: all key there)
         const keyOnlyRow = (c: AddressRow) => !OFFLINE && (!c.metamask || c.direct) && g.chains.some((o) => o.metamask && !o.direct);
+        const infoOf = (c: AddressRow): RowInfo => {
+          const to = arrivesOn(c.chainId);
+          const token = (to !== undefined ? optionOf(to) : destToken) ?? null;
+          const routes = data.routesOf(c.chainId);
+          const estimate = estimates[c.chainId];
+          return rowInfo({
+            row: c, group: g.key, destination, destName, destToken: token, estimate,
+            arrivesOn: to !== undefined ? optionOf(to)?.name ?? `chain ${to}` : undefined,
+            destPrice: token ? data.priceOf(token.token) : undefined,
+            unknownRoute: routes.unknown === true, minimum: routes.minimum, fixedFee: routes.fixedFee,
+            nameOf: (id) => optionOf(id)?.name ?? `chain ${id}`,
+            usual: estimate?.route ? expectedTime(timings, estimate.route, c.chainId) : null,
+            senderOnly: senderOnly(c),
+          });
+        };
+        // A chain being swept, or that was, is never folded away
+        const all = unfolded[g.key] || g.chains.length <= ROWS_UNFOLDED;
+        const shown = all ? g.chains : g.chains.filter((c, i) => i < ROWS_SHOWN || progressShown(progress.states[c.chainId], run !== null));
+        const folded = all ? [] : g.chains.filter((c) => !shown.includes(c));
+        const flagged = folded.filter((c) => infoOf(c).flagged).length;
         return (
-          <section key={g.key} className={`ap-card ap-grp${isActive ? ' active' : ' dim'}`} aria-label={text.title}>
+          <section key={g.key} className={`ap-card ap-grp${isActive ? ' active' : ''}${isOpen ? '' : ' closed'}`} aria-label={text.title}>
             <header className="ap-grp-h">
-              <input type="checkbox" className="ap-cb" aria-label={`Select all in ${text.title}`} checked={isActive && chosen.length === g.chains.length} onChange={() => toggleGroup(g.key, g.chains)} />
+              {isOpen && <input type="checkbox" className="ap-cb" aria-label={`Select all in ${text.title}`} checked={isActive && g.chains.every((c) => selectedIds.has(c.chainId) && !finished.has(c.chainId))} onChange={() => toggleGroup(g.key, g.chains)} />}
               <div className="ap-grp-t">
-                <h2>{text.title}{text.tag && <span className="tag ok">{text.tag}</span>}</h2>
-                <p>{text.detail}</p>
+                <h2>
+                  <button type="button" aria-expanded={isOpen} aria-controls={`ap-grp-${g.key}`} onClick={() => setOpened((o) => ({ ...o, [g.key]: !isOpen }))}>
+                    {text.title}{text.tag && <> <span className="tag">{text.tag}</span></>}
+                  </button>
+                </h2>
+                {isOpen && <p>{text.detail}</p>}
               </div>
-              <div className="ap-grp-sub">
-                <b>{g.chains.length} {g.chains.length === 1 ? 'chain' : 'chains'}</b>
-                <small>{formatUsd(subtotal)}</small>
-              </div>
-              {g.key === 'elsewhere' && (
+              {isOpen && g.key === 'elsewhere' && (
                 <button type="button" className="btn btn-ghost btn-sm" onClick={() => setPickingElsewhere(true)}>
                   {elsewhereChain === null ? 'Choose a chain' : `To ${optionOf(elsewhereChain)?.name ?? 'chain'} · change`}
                 </button>
               )}
-              <button
-                type="button"
-                className={`btn btn-sm ${isActive ? 'btn-primary' : 'btn-ghost'}`}
-                disabled={busyNow || destination === null || (isActive && chosen.length === 0) || (g.key === 'own-chain' && !ownAddress)}
-                onClick={() => startSweep(g.key, isActive ? chosen : g.chains.filter(sweepable))}
-              >
-                {checkingNow && isActive ? 'Checking…' : <>Sweep {isActive ? chosen.length : g.chains.filter(sweepable).length} {(isActive ? chosen.length : g.chains.filter(sweepable).length) === 1 ? 'chain' : 'chains'}</>}
-              </button>
+              <span className="ap-grp-sub">{chainCount(g.chains.length)}{formatUsd(subtotal) && ` · ${formatUsd(subtotal)}`}</span>
+              <Chevron />
             </header>
-            {g.key === 'own-chain' && <OwnChainAddress value={ownAddress} onChange={setOwnAddress} />}
-            <ul className="ap-rows">
-              {g.chains.map((c) => (
-                <ChainRow
-                  key={c.chainId} row={c} group={g.key} selected={isActive && selectedIds.has(c.chainId)} keyOnly={keyOnlyRow(c)}
-                  onToggle={() => toggle(g.key, c.chainId)} destination={destination} destName={destName}
-                  onSweep={sweepable(c) && !busyNow && destination !== null && !(g.key === 'own-chain' && !ownAddress) ? () => startSweep(g.key, [c]) : undefined}
-                  onGive={!busyNow && !finished.has(c.chainId) ? (give) => startGive(g.key, [c], give) : undefined}
-                  destToken={(arrivesOn(c.chainId) !== undefined ? optionOf(arrivesOn(c.chainId)!) : destToken) ?? null} estimate={estimates[c.chainId]}
-                  arrivesOn={arrivesOn(c.chainId) !== undefined ? optionOf(arrivesOn(c.chainId)!)?.name ?? `chain ${arrivesOn(c.chainId)}` : undefined}
-                  destPrice={(() => { const t = arrivesOn(c.chainId) !== undefined ? optionOf(arrivesOn(c.chainId)!) : destToken; return t ? data.priceOf(t.token) : undefined; })()}
-                  unknownRoute={data.routesOf(c.chainId).unknown === true}
-                  minimum={data.routesOf(c.chainId).minimum}
-                  fixedFee={data.routesOf(c.chainId).fixedFee}
-                  nameOf={(id) => optionOf(id)?.name ?? `chain ${id}`}
-                  usual={estimates[c.chainId]?.route ? expectedTime(timings, estimates[c.chainId]!.route, c.chainId) : null}
-                  senderOnly={senderOnly(c)}
-                  state={progress.states[c.chainId]}
-                  bridge={progress.bridgeOf[c.chainId]}
-                  arrivalExplorer={progress.states[c.chainId]?.toChainId !== undefined ? optionOf(progress.states[c.chainId]!.toChainId!)?.explorerUrl : undefined}
-                  arrivalName={progress.states[c.chainId]?.toChainId !== undefined ? optionOf(progress.states[c.chainId]!.toChainId!)?.name : undefined}
-                  running={run !== null}
-                />
-              ))}
-            </ul>
+            {isOpen && (
+              <div id={`ap-grp-${g.key}`}>
+                {g.key === 'own-chain' && (
+                  <OwnChainAddress value={ownAddress} onChange={(a) => {
+                    setOwnAddress(a);
+                    // Giving the address is choosing this group: its chains are ticked, the bar below sweeps them
+                    if (a && !(isActive && selectedIds.size > 0)) setSelection({ group: g.key, ids: new Set(g.chains.filter(sweepable).map((c) => c.chainId)) });
+                  }} />
+                )}
+                <ul className="ap-rows">
+                  {shown.map((c) => {
+                    const st = progress.states[c.chainId];
+                    const arrival = st?.toChainId !== undefined ? optionOf(st.toChainId) : undefined;
+                    return (
+                      <ChainRow
+                        key={c.chainId} row={c} info={infoOf(c)} selected={isActive && selectedIds.has(c.chainId)} keyOnly={keyOnlyRow(c)}
+                        onToggle={() => toggle(g.key, c.chainId)}
+                        onSweep={sweepable(c) && !busyNow && destination !== null && !(g.key === 'own-chain' && !ownAddress) ? () => startSweep(g.key, [c]) : undefined}
+                        onGive={!busyNow && !finished.has(c.chainId) ? (give) => startGive(g.key, [c], give) : undefined}
+                        state={st} bridge={progress.bridgeOf[c.chainId]}
+                        arrivalExplorer={arrival?.explorerUrl} arrivalName={arrival?.name}
+                        running={run !== null}
+                      />
+                    );
+                  })}
+                </ul>
+                {folded.length > 0 && (
+                  <button type="button" className="ap-unfold" onClick={() => setUnfolded((u) => ({ ...u, [g.key]: true }))}>
+                    Show {folded.length} more{flagged > 0 && <span className="tag warn">{flagged} to check</span>}
+                  </button>
+                )}
+              </div>
+            )}
           </section>
         );
       })}
@@ -342,14 +370,15 @@ function Loaded({ address, name, session, onSession }: { address: Address; name:
           )}
           <div className="ap-sticky-in">
             <p>
-              <b>{groupText(active.key, destName).title} · {selectedRows.length} {selectedRows.length === 1 ? 'chain' : 'chains'}</b>
+              {selectedRows.length === 0
+                ? <span className="ap-dim">{finished.size > 0 ? 'Swept. Tick more chains to go on.' : 'Tick the chains to sweep.'}</span>
+                : <b>{gasGroup ? '' : `${groupText(active.key, destName).title} · `}{chainCount(selectedRows.length)}</b>}
               {gasGroup && destination !== null && (quotedRows.length > 0 || elsewhereCount > 0) && destToken
                 ? <span>
                   {quotedRows.length > 0 && <> · you receive at least {formatAmount(selectedReceive, destToken.decimals)} {destToken.token} on {destName}{quotedRows.length + elsewhereCount < selectedRows.length ? ` (${quotedRows.length} of ${selectedRows.length - elsewhereCount} quoted)` : ''}</>}
-                  {elsewhereCount > 0 && <> · {chainCount(elsewhereCount)} to another chain, as each row says</>}
+                  {elsewhereCount > 0 && <> · {elsewhereCount} {elsewhereCount === 1 ? 'goes' : 'go'} to another chain</>}
                 </span>
-                : gasGroup && destination === null ? <span> · choose where it goes</span> : null}
-              <small>Groups are swept one at a time.</small>
+                : null}
             </p>
             <button
               type="button"
@@ -406,7 +435,7 @@ function Loaded({ address, name, session, onSession }: { address: Address; name:
 
 /**
  * Where swept gas goes: the recipient (this wallet, or another address) and the chain. A default
- * chain is highlighted with why it was picked and a plain way to change it.
+ * chain says why it was picked, next to a plain way to change it.
  */
 function DestinationBar({ address, recipient, destination, destName, isDefault, here, onPickChain, onRecipient }: {
   address: Address;
@@ -443,26 +472,22 @@ function DestinationBar({ address, recipient, destination, destName, isDefault, 
     applyRecipient(res.address);
   };
   return (
-    <section className={`ap-card ap-dest${isDefault ? ' is-default' : ''}`} aria-label="Where swept gas goes">
+    <section className="ap-dest" aria-label="Where swept gas goes">
       <div className="ap-dest-line">
         <span className="ap-dim">Everything goes to</span>
-        <span className="ap-val">{shortAddress(recipient)} <small>{toSelf ? '(this wallet)' : '(another address)'}</small></span>
-        <span className="ap-dim">on</span>
         {destination === null
           ? <span className="ap-val ap-dim">…</span>
           : <span className="ap-val"><ChainIcon chainId={destination} name={destName!} size={22} />{destName}</span>}
+        <span className="ap-dim">{toSelf ? '(this wallet)' : <>at <b>{shortAddress(recipient)}</b> (another address)</>}</span>
         <span className="ap-dest-btns">
-          <button type="button" className="btn btn-ink btn-sm" onClick={onPickChain}>Change chain</button>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onPickChain}>Change chain</button>
           {toSelf
             ? <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEditing((v) => !v)}>Send to another address</button>
             : <button type="button" className="btn btn-ghost btn-sm" onClick={() => onRecipient(address)}>Back to this wallet</button>}
         </span>
       </div>
-      {isDefault && destName && (
-        <p className="ap-dest-note">Picked because most of this wallet's gas is already on {destName}. Change it if you want everything somewhere else.</p>
-      )}
       {here && destName && (
-        <p className="ap-dest-note">Already on {destName}: {formatAmount(here.balance, here.decimals)} {here.token} {here.usd !== null ? `(${formatUsd(here.usd)}) ` : ''}stays where it is.</p>
+        <p className="ap-dest-note">{isDefault ? "Picked because most of this wallet's gas is already there: " : 'Already there: '}{formatAmount(here.balance, here.decimals)} {here.token}{here.usd !== null ? ` (${formatUsd(here.usd)})` : ''}, which stays where it is.</p>
       )}
       {editing && (
         <form className="ap-dest-edit" onSubmit={(e) => void submit(e)}>
@@ -491,28 +516,33 @@ function ScamWarning({ address, onUse, onCancel }: { address: Address; onUse: ()
 
 /** Chains in the wallet that announced their shutdown: sweep them before the date, or use their own bridge */
 function ClosingNotice({ rows, stopped }: { rows: AddressRow[]; stopped: AddressRow[] }) {
+  const lines = rows.map((r) => {
+    const c = r.closing!;
+    const amount = `${formatAmount(r.balance, r.decimals)} ${r.token}`;
+    if (stopped.includes(r)) {
+      const why = stillSwept(r) ? 'nothing bridges it out right now' : `ZeroDust stopped sweeping it on ${cutoffLong(c)}`;
+      const href = announcementHref(c);
+      return (
+        <p key={r.chainId}>
+          <b>{r.name} closes on {closesLong(c)}</b> and {why}. Move the {amount} with {r.name}'s own bridge before then{href ? <>: <a href={href} target="_blank" rel="noreferrer">{r.name}'s announcement</a></> : null}.
+        </p>
+      );
+    }
+    const lastDays = r.direct && c.stage === 'cutoff' ? ' No ZeroDust fee in its last days.' : '';
+    return (
+      <p key={r.chainId}>
+        <b>{r.name} closes on {closesLong(c)}.</b> Sweep the {amount} before then; ZeroDust won't send anything there.{lastDays}
+      </p>
+    );
+  });
+  // Chains ZeroDust can no longer take out are always said in full: nothing else on the page lists them
+  if (rows.length === 1 || stopped.length > 0) return <div className="ap-closing" role="status">{lines}</div>;
+  const first = rows.map((r) => r.closing!).sort((a, b) => a.closesAt.localeCompare(b.closesAt))[0]!;
   return (
-    <div className="ap-closing" role="status">
-      {rows.map((r) => {
-        const c = r.closing!;
-        const amount = `${formatAmount(r.balance, r.decimals)} ${r.token}`;
-        if (stopped.includes(r)) {
-          const why = stillSwept(r) ? 'nothing bridges it out right now' : `ZeroDust stopped sweeping it on ${cutoffLong(c)}`;
-          const href = announcementHref(c);
-          return (
-            <p key={r.chainId}>
-              <b>{r.name} closes on {closesLong(c)}</b> and {why}. Move the {amount} with {r.name}'s own bridge before then{href ? <>: <a href={href} target="_blank" rel="noreferrer">{r.name}'s announcement</a></> : null}.
-            </p>
-          );
-        }
-        const lastDays = r.direct && c.stage === 'cutoff' ? ' No ZeroDust fee in its last days.' : '';
-        return (
-          <p key={r.chainId}>
-            <b>{r.name} closes on {closesLong(c)}.</b> Sweep the {amount} before then; ZeroDust won't send anything there.{lastDays}
-          </p>
-        );
-      })}
-    </div>
+    <details className="ap-closing">
+      <summary><b>{rows.length} chains are closing</b>, the first on {closesLong(first)}. Sweep them before then.</summary>
+      {lines}
+    </details>
   );
 }
 
@@ -553,10 +583,21 @@ function OwnChainAddress({ value, onChange }: { value: Address | null; onChange:
 }
 
 const SHOWN_PHASES = new Set(['sweeping', 'done', 'failed']);
+/** Whether a chain's row shows its sweep instead of its balance */
+const progressShown = (state: RowState | undefined, running: boolean): boolean =>
+  state !== undefined && (SHOWN_PHASES.has(state.phase) || (running && state.phase === 'quoting'));
 
-function ChainRow({ row, group, selected, keyOnly, onToggle, onSweep, onGive, destination, destName, destToken, estimate, arrivesOn, destPrice, unknownRoute, minimum, fixedFee, nameOf, usual, senderOnly, state, bridge, arrivalExplorer, arrivalName, running }: {
+function Chevron() {
+  return (
+    <svg className="ap-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="m6 9 6 6 6-6" />
+    </svg>
+  );
+}
+
+function ChainRow({ row, info, selected, keyOnly, onToggle, onSweep, onGive, state, bridge, arrivalExplorer, arrivalName, running }: {
   row: AddressRow;
-  group: GroupKey;
+  info: RowInfo;
   selected: boolean;
   keyOnly: boolean;
   onToggle: () => void;
@@ -564,109 +605,41 @@ function ChainRow({ row, group, selected, keyOnly, onToggle, onSweep, onGive, de
   onSweep: (() => void) | undefined;
   /** Give this chain's whole balance to ZeroDust, or burn it, instead; absent while sweeping */
   onGive: ((give: 'donate' | 'burn') => void) | undefined;
-  destination: number | null;
-  destName: string | null;
-  destToken: { token: string; decimals: number } | null;
-  estimate: Estimate | undefined;
-  /** No bridge reaches the destination right now: the chain it goes to instead */
-  arrivesOn: string | undefined;
-  destPrice: number | undefined;
-  unknownRoute: boolean;
-  /** Below every bridge's minimum (direct chains: known before any quote) */
-  minimum: bigint | undefined;
-  /** Its bridge keeps a fixed fee whatever the amount (Meson), and the chain it reaches */
-  fixedFee: FixedFee | undefined;
-  nameOf: (chainId: number) => string;
-  /** How long its bridge usually takes from this chain, when measured */
-  usual: ExpectedTime | null;
-  /** Its bridge pays only the sending wallet, and the gas is set to go elsewhere */
-  senderOnly: boolean;
   state: RowState | undefined;
   bridge: string | undefined;
   arrivalExplorer: string | undefined;
   arrivalName: string | undefined;
   running: boolean;
 }) {
-  // Other ways out (donate, burn), opened under the row
-  const [more, setMore] = useState(false);
-  const firstGive = useRef<HTMLButtonElement>(null);
-  useEffect(() => { if (more) firstGive.current?.focus(); }, [more]);
-  const shown = state && (SHOWN_PHASES.has(state.phase) || (running && state.phase === 'quoting'));
-  if (shown) return <ProgressRow row={row} state={state!} bridge={bridge} arrivalExplorer={arrivalExplorer} arrivalName={arrivalName} />;
-  const token = tokenRouteOf(row.chainId, destination);
-  let route: { text: string; tone: 'ok' | 'warn' | 'acc' | 'plain'; title?: string };
-  let receive: string = '';
-  if (group === 'gas') {
-    if (destination === null) route = { text: 'Choose a chain', tone: 'plain' };
-    else if (minimum !== undefined) route = { text: 'Below the minimum', tone: 'warn', title: tooSmallText(minimum, row) };
-    else if ((unknownRoute || estimate?.timedOut) && !estimate?.receive) route = { text: 'Bridges not answering', tone: 'warn', title: 'No bridge confirmed or refused a route just now. Try again in a few minutes.' };
-    else if (estimate?.error) {
-      const least = minimumOf(estimate.error, row.decimals);
-      route = least !== null || /too (small|low)|minimum/i.test(estimate.error)
-        ? { text: 'Below the minimum', tone: 'warn', title: least !== null ? tooSmallText(least, row) : estimate.error }
-        : { text: 'No quote right now', tone: 'warn', title: estimate.error };
-    }
-    else if (estimate?.route) {
-      // Flag a bridge that keeps most of the value (owner, 2026-10-08)
-      const arrivesUsd = estimate.receive !== undefined && destToken && destPrice ? (Number(estimate.receive) / 10 ** destToken.decimals) * destPrice : null;
-      const takes = arrivesUsd !== null && row.usd ? 1 - arrivesUsd / row.usd : 0;
-      // A fixed fee whatever the amount (Meson): said on the row, not only in the total (owner, 2026-10-13)
-      const fixed = estimate.bridgeFee !== undefined ? `${formatAmount(estimate.bridgeFee, row.decimals)} ${row.token}` : null;
-      const fixedTitle = fixed ? `${estimate.route} keeps a fixed ${fixed} of every transfer from ${row.name}, whatever the amount. What you receive is after it.` : undefined;
-      route = takes > BRIDGE_TAKES_FLAG ? { text: `Bridge takes ${Math.round(takes * 100)}%`, tone: 'warn', title: fixedTitle }
-        : fixed ? { text: `${estimate.route} · fixed fee ${fixed}`, tone: 'acc', title: fixedTitle }
-        : usual?.slowLately ? { text: `${estimate.route} · slower lately`, tone: 'warn', title: `Usually ${durationText(usual.seconds)}, but slower than usual lately` }
-        : usual ? { text: `${estimate.route} · usually ${durationText(usual.seconds)}`, tone: 'ok' }
-        : { text: estimate.route, tone: 'ok' };
-      // Said first: it does not arrive where the rest does (owner, 2026-10-19)
-      if (arrivesOn) route = { text: fixed ? `To ${arrivesOn} · ${estimate.route} keeps ${fixed}` : `To ${arrivesOn}, not ${destName}`, tone: 'warn', title: `No bridge takes ${row.token} from ${row.name} to ${destName} right now, so it goes to ${arrivesOn} instead (${estimate.route}), to the same address. ${route.title ?? ''}`.trim() };
-    }
-    else route = { text: row.chainId === destination ? 'Same chain' : 'Checking…', tone: 'plain' };
-    if (estimate?.receive !== undefined && destToken && minimum === undefined) receive = `${formatAmount(estimate.receive, destToken.decimals)} ${destToken.token}${arrivesOn ? ` on ${arrivesOn}` : ''}`;
-  } else if (group === 'token' && token) {
-    route = senderOnly
-      ? { text: 'Your wallet only', tone: 'warn', title: `${row.name} can only be swept to your own wallet: its bridge pays only the wallet that sends` }
-      : { text: `${token.symbol} on ${token.toChainName}`, tone: 'acc', ...(token.alsoTo ? { title: `${row.name} can also go to ${token.alsoTo.join(' or ')} as ${token.symbol}: choose it as the destination` } : {}) };
-    receive = `as ${token.symbol}`;
-  } else if (group === 'elsewhere') {
-    route = { text: `Not to ${destName}`, tone: 'warn' };
-    receive = 'Pick another chain';
-    // Its only bridge keeps a fixed fee (Meson from opBNB): said before the chain is picked
-    if (fixedFee) {
-      const fee = `${formatAmount(fixedFee.amount, row.decimals)} ${row.token}`;
-      route = { text: `Only to ${nameOf(fixedFee.toChainId)}`, tone: 'warn', title: `${directRouteName(fixedFee.bridge)} keeps a fixed ${fee} of every transfer from ${row.name}, whatever the amount` };
-      receive = `${directRouteName(fixedFee.bridge)} keeps ${fee}`;
-    }
-  } else if (group === 'claim' && nativeExitOf(row.chainId)) {
-    const exit = nativeExitOf(row.chainId)!;
-    route = exit.relayed
-      ? { text: `Native bridge · arrives in ${waitText(exit)}`, tone: 'acc', title: `${row.name}'s own bridge to ${parentOf(exit).name}: its relayer delivers it, nothing to claim` }
-      : { text: `Native bridge · claim in ${waitText(exit)}`, tone: 'acc', title: `${row.name}'s own bridge to ${parentOf(exit).name}: you claim it there, on this page${exit.bridge ? ` or on ${exit.bridge.name}` : ''}` };
-    receive = exit.token ? `as ${exit.token.symbol} on ${parentOf(exit).name}` : exit.relayed ? `on ${parentOf(exit).name}, by itself` : `on ${parentOf(exit).name}, once claimed`;
-  } else {
-    route = { text: 'Same chain only', tone: 'plain' };
-    receive = `to an address on ${row.name}`;
-  }
+  // The row's details: its bridge, who can sign, and sweeping, donating or burning just this chain
+  const [open, setOpen] = useState(false);
+  const toggleBtn = useRef<HTMLButtonElement>(null);
+  if (progressShown(state, running)) return <ProgressRow row={row} state={state!} bridge={bridge} arrivalExplorer={arrivalExplorer} arrivalName={arrivalName} />;
+  const { route, receive, quiet } = info;
   return (
-    <li className={`ap-row${selected ? ' sel' : ''}`}>
+    <li className="ap-row" onKeyDown={(e) => { if (open && e.key === 'Escape') { setOpen(false); toggleBtn.current?.focus(); } }}>
       <input type="checkbox" className="ap-cb" checked={selected} onChange={onToggle} aria-label={`Select ${row.name}`} />
-      <span className="ap-chain">
-        <ChainIcon chainId={row.chainId} name={row.name} size={28} />
-        <span>{row.name}{keyOnly && <span className="tag acc">Key only</span>}{row.closing && <span className="tag warn" title={row.closing.note}>Closes {closesShort(row.closing)}</span>}</span>
+      <span className="ap-name">
+        <span className="ap-chain"><ChainIcon chainId={row.chainId} name={row.name} size={28} /><span>{row.name}</span></span>
+        {(row.closing || !quiet) && (
+          <span className="ap-tags">
+            {row.closing && <span className="tag warn" title={row.closing.note}>Closes {closesShort(row.closing)}</span>}
+            {!quiet && <span className={`tag ${route.tone}`} title={route.title}>{route.text}</span>}
+          </span>
+        )}
       </span>
       <span className="ap-bal">{formatAmount(row.balance, row.decimals)} {row.token}<small>{formatUsd(row.usd)}</small></span>
-      <span className="ap-route"><span className={`tag ${route.tone}`} title={route.title}>{route.text}</span></span>
       <span className="ap-recv">{receive}</span>
-      <span className="ap-row-act">
-        <button type="button" className="btn btn-ghost btn-xs" disabled={!onSweep} onClick={onSweep} aria-label={`Sweep ${row.name}`}>Sweep</button>
-        <button type="button" className="btn btn-ghost btn-xs ap-more-btn" aria-label={`More for ${row.name}`} aria-expanded={more} aria-controls={`ap-more-${row.chainId}`} disabled={!onGive} onClick={() => setMore((o) => !o)}>⋯</button>
-      </span>
-      {more && onGive && (
-        <div className="ap-row-more" id={`ap-more-${row.chainId}`} role="group" aria-label={`Other ways out for ${row.name}`} onKeyDown={(e) => { if (e.key === 'Escape') setMore(false); }}>
-          <p>Instead of bridging it, on {row.name} itself:</p>
-          <button type="button" className="btn btn-ghost btn-xs" ref={firstGive} onClick={() => { setMore(false); onGive('donate'); }}>Donate it to ZeroDust</button>
-          <button type="button" className="btn btn-ghost btn-xs" onClick={() => { setMore(false); onGive('burn'); }}>Burn it</button>
-          <button type="button" className="linkbtn" onClick={() => setMore(false)}>Cancel</button>
+      <button type="button" className="ap-more-btn" ref={toggleBtn} aria-label={`Details for ${row.name}`} aria-expanded={open} aria-controls={`ap-more-${row.chainId}`} onClick={() => setOpen((o) => !o)}><Chevron /></button>
+      {open && (
+        <div className="ap-row-more" id={`ap-more-${row.chainId}`} role="group" aria-label={`Details for ${row.name}`}>
+          <p>
+            {route.tone === 'ok' && 'Goes through '}{route.text}.{route.title ? ` ${route.title.replace(/[.\s]*$/, '.')}` : ''}
+            {keyOnly && ' Key only: MetaMask does not cover this chain.'}
+          </p>
+          <button type="button" className="btn btn-ghost btn-xs" disabled={!onSweep} onClick={onSweep}>Sweep only {row.name}</button>
+          <button type="button" className="btn btn-ghost btn-xs" disabled={!onGive} onClick={() => { setOpen(false); onGive?.('donate'); }}>Donate it to ZeroDust</button>
+          <button type="button" className="btn btn-ghost btn-xs" disabled={!onGive} onClick={() => { setOpen(false); onGive?.('burn'); }}>Burn it</button>
         </div>
       )}
     </li>

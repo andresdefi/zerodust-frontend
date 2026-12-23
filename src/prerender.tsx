@@ -66,7 +66,7 @@ export function renderHome(): string {
   return renderToStaticMarkup(
     <>
       <SiteHeader search={false} onMetaMask={noop} metaMaskBusy={false} account={null} />
-      <Home counts={SITE_COUNTS} onMetaMask={noop} metaMaskError={null} />
+      <Home counts={SITE_COUNTS} metaMaskError={null} />
       <SiteFooter />
     </>
   );

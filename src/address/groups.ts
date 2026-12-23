@@ -125,14 +125,13 @@ export function groupChains<T extends AddressChain>(chains: T[], routesOf: (chai
 }
 
 /** Copy for each group (provisional, rewritten with the rest of the site's copy) */
-export function groupText(key: GroupKey, destinationName: string | null, opts: { keyOnly?: number; relayed?: 'all' | 'some'; tokens?: Array<{ chain: string; symbol: string }>; parents?: Array<{ chain: string; parent: string; symbol: string }>; claimHours?: number[] } = {}): { title: string; detail: string; tag?: string } {
+export function groupText(key: GroupKey, destinationName: string | null, opts: { relayed?: 'all' | 'some'; tokens?: Array<{ chain: string; symbol: string }>; parents?: Array<{ chain: string; parent: string; symbol: string }>; claimHours?: number[] } = {}): { title: string; detail: string; tag?: string } {
   switch (key) {
     case 'gas':
       return {
         title: destinationName ? `Arrives as gas on ${destinationName}` : 'Arrives as gas',
         detail: OFFLINE ? 'Swept with this wallet\'s key, which stays in this file.'
-          : opts.keyOnly ? 'Sign with the key for all of them, or with MetaMask (no key needed) for the ones it covers. Chains tagged Key only need the key.'
-          : 'Sign with MetaMask (no key needed) or with the key.',
+          : 'Swept with this wallet\'s key, which stays on this page.',
       };
     case 'token':
       return { title: 'Arrives as a token', tag: 'Not gas', detail: 'No bridge carries these out as gas. Each chain\'s own bridge sends its token to your wallet on another chain.' };
