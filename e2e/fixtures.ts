@@ -315,13 +315,14 @@ function telosLeftoverPlan(nonce: number) {
 /**
  * `busyTo`: no bridge takes this sponsored chain to Base right now (BRIDGE_UNAVAILABLE), as
  * Gas.zip from Kaia while short of liquidity on Base; other chains quote.
+ * `silentFrom`: the bridge out of this sponsored chain does not answer in time, whatever the destination (BRIDGE_TIMEOUT).
  * `onlyTo`: the direct chain's bridges reach only this chain; any other answers
  * "unknown" (as Gas.zip's "Please Try Again" does for Lens to Base);
  * `limited`: this visitor is over the API's limit for so many seconds (route checks and quotes
  *   answer 429 with Retry-After); `refused` in the result counts those answers;
  * `hiccups`: the first route checks answer "unknown", then the real answer
  */
-export async function mockNetwork(page: Page, user: Address, opts: { direct?: boolean; monad?: boolean; tamper?: boolean; onlyTo?: number; hiccups?: number; mitosis?: boolean; endurance?: boolean; telos?: boolean; tooSmall?: 'direct' | 'check' | 'sweep'; paused?: boolean; timings?: unknown; metamaskSmartAccount?: boolean; scam?: string[]; scamCheckDown?: boolean; unchecked?: number; closing?: Record<number, 'closing' | 'cutoff'>; nova?: boolean; fraxtal?: boolean; taiko?: boolean; opbnb?: boolean | 'native'; xlayer?: boolean; busyTo?: number; limited?: number } = {}) {
+export async function mockNetwork(page: Page, user: Address, opts: { direct?: boolean; monad?: boolean; tamper?: boolean; onlyTo?: number; hiccups?: number; mitosis?: boolean; endurance?: boolean; telos?: boolean; tooSmall?: 'direct' | 'check' | 'sweep'; paused?: boolean; timings?: unknown; metamaskSmartAccount?: boolean; scam?: string[]; scamCheckDown?: boolean; unchecked?: number; closing?: Record<number, 'closing' | 'cutoff'>; nova?: boolean; fraxtal?: boolean; taiko?: boolean; opbnb?: boolean | 'native'; xlayer?: boolean; busyTo?: number; silentFrom?: number; limited?: number } = {}) {
   const chains = [...CHAINS, ...(opts.mitosis ? [MITOSIS_CHAIN] : []), ...(opts.endurance ? [ENDURANCE_CHAIN] : []), ...(opts.nova ? [NOVA_CHAIN] : []), ...(opts.fraxtal ? [FRAXTAL_CHAIN] : []), ...(opts.taiko ? [TAIKO_CHAIN] : []), ...(opts.opbnb ? [BSC_CHAIN] : []), ...(opts.xlayer ? [XLAYER_CHAIN] : [])];
   const funded = [...FUNDED, ...(opts.mitosis ? [MITOSIS] : []), ...(opts.endurance ? [ENDURANCE] : []), ...(opts.nova ? [NOVA] : []), ...(opts.fraxtal ? [FRAXTAL] : []), ...(opts.taiko ? [TAIKO] : []), ...(opts.xlayer ? [XLAYER] : []), ...(opts.unchecked !== undefined ? [42161] : [])];
   // Chains that announced their shutdown, as GET /chains and /direct/chains report them
@@ -361,6 +362,8 @@ export async function mockNetwork(page: Page, user: Address, opts: { direct?: bo
   const reports: Array<Record<string, unknown>> = [];
   /** GET /quote requests, in order */
   const quoted: Array<{ from: number; to: number; destination: string; relay?: string }> = [];
+  /** Destinations asked of the chain whose bridge does not answer (`silentFrom`), in order */
+  const unanswered: number[] = [];
   /** Origins the page asked for a Relay deposit (the site's own Worker, /relay/quote/v3) */
   const relayAsks: string[] = [];
   /** POST /sweep bodies' closing authorization targets, in order */
@@ -493,6 +496,10 @@ export async function mockNetwork(page: Page, user: Address, opts: { direct?: bo
         }, 400);
       }
       const to = Number(p.get('toChainId'));
+      if (opts.silentFrom === from && to !== from) {
+        unanswered.push(to);
+        return json(route, { error: 'The bridge from Optimism to Base did not answer in time (relay). Try again in a minute.', code: 'BRIDGE_TIMEOUT' }, 400);
+      }
       if (opts.busyTo === from && to === 8453) {
         return json(route, { error: 'No bridge route from Optimism to Base right now (gaszip: Quote: Please Try Again).', code: 'BRIDGE_UNAVAILABLE' }, 400);
       }
@@ -620,7 +627,7 @@ export async function mockNetwork(page: Page, user: Address, opts: { direct?: bo
     route.abort('blockedbyclient')
   );
 
-  return { swept, sent, reports, quoted, closings, routeChecks, relayAsks, refused };
+  return { swept, sent, reports, quoted, closings, routeChecks, relayAsks, refused, unanswered };
 }
 
 /** Watches a page for the key anywhere it must never be: requests, the console, the DOM, input values, storage */

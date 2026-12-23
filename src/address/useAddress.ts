@@ -304,6 +304,8 @@ export interface Estimate {
   /** Where it arrives when that is not the destination: no bridge reaches the destination right now */
   toChainId?: number;
   error?: string;
+  /** A bridge did not answer in time (BRIDGE_TIMEOUT): not a refusal, so no other chain was asked */
+  timedOut?: boolean;
 }
 
 /**
@@ -339,7 +341,8 @@ export function useEstimates(address: Address | null, rows: AddressRow[], destin
             if (!cancelled) put(r.chainId, { ...e, ...elsewhere });
           } catch (error) {
             // No bridge takes it to the destination right now (Gas.zip short of liquidity there):
-            // the first candidate one does, said on the row (owner, 2026-10-19)
+            // the first candidate one does, said on the row (owner, 2026-10-19). Not for a bridge that
+            // did not answer (BRIDGE_TIMEOUT): each candidate would wait for it again
             if ((error as { code?: string }).code !== 'BRIDGE_UNAVAILABLE' || alt !== undefined || r.chainId === destination) throw error;
             for (const candidate of ALT_CANDIDATES.filter((id) => id !== destination && id !== r.chainId)) {
               if (cancelled) return;
@@ -350,7 +353,7 @@ export function useEstimates(address: Address | null, rows: AddressRow[], destin
           }
         }
       } catch (error) {
-        if (!cancelled) put(r.chainId, { error: error instanceof Error ? error.message : 'No quote' });
+        if (!cancelled) put(r.chainId, { error: error instanceof Error ? error.message : 'No quote', ...((error as { code?: string } | null)?.code === 'BRIDGE_TIMEOUT' ? { timedOut: true } : {}) });
       }
     });
     return () => { cancelled = true; };

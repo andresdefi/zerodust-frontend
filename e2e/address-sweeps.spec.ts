@@ -189,6 +189,17 @@ test('a sponsored chain no bridge takes to the destination right now is quoted t
   expect(quoted.filter((q) => q.from === 10).at(-1)?.to).toBe(42161);
 });
 
+test('a bridge that does not answer is asked once, not once per destination, and its chain is left out', async ({ page }) => {
+  const { unanswered } = await openAddress(page, { silentFrom: 10 });
+  const op = group(page, 'Arrives as gas on Base').locator('.ap-row', { hasText: 'Optimism' });
+  await expect(op).toContainText('Bridges not answering', { timeout: 20_000 });
+  await expect(op).not.toContainText('not Base');
+  await expect(op.getByRole('checkbox')).not.toBeChecked();
+  await page.waitForTimeout(2_000);
+  expect(unanswered).toEqual([8453]);
+  if (process.env.SHOT) { await op.scrollIntoViewIfNeeded(); await page.screenshot({ path: process.env.SHOT.replace('.png', '-silent.png') }); }
+});
+
 test('a passing "unknown" route does not send a chain elsewhere', async ({ page }) => {
   await openAddress(page, { direct: true, hiccups: 1 });
   await expect(group(page, 'Arrives as gas on Base')).toContainText('Avalanche');

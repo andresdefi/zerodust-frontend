@@ -56,6 +56,8 @@ describe('failureKind: only a failure after something was sent needs checking', 
     expect(failureKind({ detail: 'Gas.zip: Source: Chain Disabled; Relay: no routes found' }, 18)).toBe('no-route');
     expect(failureKind({ detail: 'Refusing to sign: cannot verify the Gas.zip route to chain 8453' }, 18)).toBe('stopped');
     expect(failureKind({ detail: 'A chain or bridge did not answer in time. Try again in a minute.' }, 18)).toBe('try-again');
+    // The API's BRIDGE_TIMEOUT: a retry, never "No route" with its donate or burn choices
+    expect(failureKind({ detail: 'The bridge from Ronin to Base did not answer in time (relay). Try again in a minute.' }, 18)).toBe('try-again');
     expect(failureKind({ detail: 'Internal Server Error' }, 18)).toBe('try-again');
   });
 
