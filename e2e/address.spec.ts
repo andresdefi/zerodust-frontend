@@ -15,9 +15,9 @@ test('groups every chain by how it is swept, quotes the gas groups, and selects 
   const dest = page.getByRole('region', { name: 'Where swept gas goes' });
   // Default destination: the chain holding most of the wallet's bridgeable gas, said plainly and changeable
   await expect(dest).toContainText('Base');
-  await expect(dest).toContainText('Picked because most of this wallet\'s gas is already there');
+  await expect(dest).toContainText('Picked because it holds the most gas');
   // Sent to this same wallet, Base's own balance already is where everything goes: not a sweep
-  await expect(dest).toContainText('which stays where it is');
+  await expect(dest).toContainText('is already there and stays');
   // Two tabs: the balances (open), and withdrawals waiting to be claimed (none here, so no count)
   await expect(page.getByRole('tab', { name: 'Balances' })).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('tab')).toHaveText(['Balances', 'Waiting to be claimed']);
@@ -44,7 +44,7 @@ test('groups every chain by how it is swept, quotes the gas groups, and selects 
   const picker = page.getByRole('dialog', { name: 'Receive on' }).filter({ visible: true });
   await picker.getByLabel('Search chains').fill('Optimism');
   await picker.locator('.pick', { hasText: 'Optimism' }).first().click();
-  await expect(dest).toContainText('Already there:');
+  await expect(dest).toContainText('is already there and stays');
   await expect(dest).not.toContainText('Picked because');
   await expect(group('Arrives as gas on Optimism')).toContainText('Base');
   // Optimism's own balance stays now, Base's moves
@@ -55,7 +55,7 @@ test('groups every chain by how it is swept, quotes the gas groups, and selects 
   await dest.getByLabel('Send to address').fill('0x000000000000000000000000000000000000bEEF');
   await dest.getByRole('button', { name: 'Use this address' }).click();
   await expect(dest).toContainText('(another address)');
-  await expect(dest).not.toContainText('Already there');
+  await expect(dest).not.toContainText('already there');
   await expect(group('Arrives as gas on Optimism').locator('.ap-row')).toHaveCount(3);
   await expect(page.locator('.ap-total')).toContainText('to sweep on 5 chains');
 

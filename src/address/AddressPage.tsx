@@ -309,7 +309,7 @@ function Loaded({ address, name, session, onSession }: { address: Address; name:
                     {text.title}{text.tag && <> <span className="tag">{text.tag}</span></>}
                   </button>
                 </h2>
-                {isOpen && <p>{text.detail}</p>}
+                {isOpen && <p className={g.key === 'gas' ? 'ap-wide' : undefined}>{text.detail}</p>}
               </div>
               {isOpen && g.key === 'elsewhere' && (
                 <button type="button" className="btn btn-ghost btn-sm" onClick={() => setPickingElsewhere(true)}>
@@ -474,11 +474,11 @@ function DestinationBar({ address, recipient, destination, destName, isDefault, 
   return (
     <section className="ap-dest" aria-label="Where swept gas goes">
       <div className="ap-dest-line">
-        <span className="ap-dim">Everything goes to</span>
+        <span className="ap-dim">Goes to</span>
         {destination === null
           ? <span className="ap-val ap-dim">…</span>
           : <span className="ap-val"><ChainIcon chainId={destination} name={destName!} size={22} />{destName}</span>}
-        <span className="ap-dim">{toSelf ? '(this wallet)' : <>at <b>{shortAddress(recipient)}</b> (another address)</>}</span>
+        <span className={`ap-dim${toSelf ? ' ap-wide' : ''}`}>{toSelf ? '(this wallet)' : <>at <b>{shortAddress(recipient)}</b> (another address)</>}</span>
         <span className="ap-dest-btns">
           <button type="button" className="btn btn-ghost btn-sm" onClick={onPickChain}>Change chain</button>
           {toSelf
@@ -487,7 +487,7 @@ function DestinationBar({ address, recipient, destination, destName, isDefault, 
         </span>
       </div>
       {here && destName && (
-        <p className="ap-dest-note">{isDefault ? "Picked because most of this wallet's gas is already there: " : 'Already there: '}{formatAmount(here.balance, here.decimals)} {here.token}{here.usd !== null ? ` (${formatUsd(here.usd)})` : ''}, which stays where it is.</p>
+        <p className="ap-dest-note">{isDefault && <span className="ap-wide">Picked because it holds the most gas: </span>}{formatAmount(here.balance, here.decimals)} {here.token}{here.usd !== null ? ` (${formatUsd(here.usd)})` : ''} is already there and stays.</p>
       )}
       {editing && (
         <form className="ap-dest-edit" onSubmit={(e) => void submit(e)}>
@@ -540,7 +540,7 @@ function ClosingNotice({ rows, stopped }: { rows: AddressRow[]; stopped: Address
   const first = rows.map((r) => r.closing!).sort((a, b) => a.closesAt.localeCompare(b.closesAt))[0]!;
   return (
     <details className="ap-closing">
-      <summary><b>{rows.length} chains are closing</b>, the first on {closesLong(first)}. Sweep them before then.</summary>
+      <summary><b>{rows.length} chains are closing</b>, the first on {closesLong(first)}.<span className="ap-wide"> Sweep them before then.</span></summary>
       {lines}
     </details>
   );
