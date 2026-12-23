@@ -195,6 +195,8 @@
 .ap-unchecked p { margin: 0; flex: 1 1 260px; }
 .ap-closing { display: grid; gap: 6px; margin-top: 14px; padding: 10px 14px; border-radius: 12px; background: var(--warn-soft); color: var(--warn); font-size: 14px; line-height: 1.45; }
 .ap-closing p { margin: 0; }
+/* Groups space themselves from below: the first one after a notice needs the gap above */
+.ap-unchecked + .ap-grp, .ap-closing + .ap-grp { margin-top: 14px; }
 .ap-closing b { color: var(--warn); }
 .ap-closing a { color: inherit; text-decoration: underline; }
 .ap-scam-btns { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }

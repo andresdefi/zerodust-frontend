@@ -441,6 +441,9 @@ test('a closing chain: tagged, named in a notice, never offered or defaulted as 
   const note = page.locator('.ap-closing');
   await expect(note).toContainText('Base closes on 31 October. Sweep the');
   await expect(note).toContainText("ZeroDust won't send anything there.");
+  // The notice stands clear of the first group (it touched it until 2026-12-23)
+  const [noteBox, groupBox] = [await note.boundingBox(), await page.locator('section.ap-grp').first().boundingBox()];
+  expect(groupBox!.y - (noteBox!.y + noteBox!.height)).toBeGreaterThanOrEqual(12);
   await expect(page.locator('li.ap-row', { hasText: 'Base' }).locator('.tag.warn')).toHaveText('Closes 31 Oct');
   const dest = page.getByRole('region', { name: 'Where swept gas goes' });
   await expect(dest).not.toContainText('Base');

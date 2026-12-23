@@ -92,7 +92,7 @@ export const DIRECT_RPC_URLS: Record<number, string> = {
   1088: 'https://andromeda.metis.io/?owner=1088',
   13371: 'https://rpc.immutable.com',
   122: 'https://rpc.fuse.io',
-  50: 'https://rpc.xdcrpc.com',
+  50: 'https://xdc.drpc.org',
   999: 'https://rpc.hyperliquid.xyz/evm',
   747: 'https://mainnet.evm.nodes.onflow.org',
   42793: 'https://node.mainnet.etherlink.com',
