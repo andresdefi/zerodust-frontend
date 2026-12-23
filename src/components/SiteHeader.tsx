@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { Address } from 'viem';
 import { Mark, MoonIcon, SunIcon } from './icons';
 import { applyTheme, storedTheme, systemTheme, type Theme } from '../lib/theme';
@@ -35,6 +35,10 @@ export function SiteHeader({ search = true, onMetaMask, metaMaskBusy = false, ac
   const next: Theme = theme === 'dark' ? 'light' : 'dark';
   const { query, setQuery, submit } = useAddressSearch();
   const home = homeHref();
+  // On a phone the search bar waits behind its icon, so the balances start higher
+  const [searching, setSearching] = useState(false);
+  const searchInput = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (searching) searchInput.current?.focus(); }, [searching]);
 
   return (
     <header className="hdr">
@@ -48,6 +52,9 @@ export function SiteHeader({ search = true, onMetaMask, metaMaskBusy = false, ac
           <a href={`${SITE}/security`}>Security</a>
           <a href={`${SITE}/offline`}>Offline page</a>
         </div>
+        {search && (
+          <button type="button" className="iconbtn hdr-search-btn" onClick={() => setSearching((s) => !s)} aria-label="Search" aria-expanded={searching} aria-controls="hdr-search"><SearchIcon /></button>
+        )}
         <button type="button" className="iconbtn" onClick={() => { applyTheme(next); setTheme(next); }} aria-label={`Switch to ${next} mode`}>
           {theme === 'dark' ? <SunIcon /> : <MoonIcon />}
         </button>
@@ -65,9 +72,10 @@ export function SiteHeader({ search = true, onMetaMask, metaMaskBusy = false, ac
         )}
       </nav>
       {search && (
-        <form className="hdr-search" onSubmit={submit} role="search">
+        <form id="hdr-search" className={`hdr-search${searching ? ' open' : ''}`} onSubmit={submit} role="search">
           <SearchIcon />
           <input
+            ref={searchInput}
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}

@@ -481,6 +481,21 @@ test('several closing chains are one line with the first date, opened for each o
   await expect(note.getByText('Avalanche closes on 31 October.')).toBeVisible();
 });
 
+test('on a phone, the first balance shows above the bar on the first screen, closing notice included', async ({ page }) => {
+  // What Safari's own bars leave of a 390 x 844 iPhone
+  await page.setViewportSize({ width: 390, height: 664 });
+  await openAddress(page, { many: 14, direct: true, closing: { 8453: 'closing', 10: 'closing' } });
+  await expect(page.locator('.ap-closing')).toBeVisible();
+  await expect(sticky(page)).toContainText('you receive at least');
+  const amount = (await page.locator('.ap-row .ap-bal').first().boundingBox())!;
+  const bar = (await sticky(page).boundingBox())!;
+  expect(amount.y + amount.height).toBeLessThanOrEqual(bar.y);
+  // The search waits behind its icon
+  await expect(page.getByRole('searchbox')).toBeHidden();
+  await page.getByRole('button', { name: 'Search' }).click();
+  await expect(page.getByRole('searchbox')).toBeFocused();
+});
+
 test('the other groups start as one line each; the gas group is open', async ({ page }) => {
   await openAddress(page, { mitosis: true });
   await expect(row(page, 'Optimism')).toBeVisible();
