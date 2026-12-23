@@ -26,10 +26,10 @@ test('static pages render with their only script, under the site CSP', async ({ 
 test('home: the numbers come from the API, and the footer links the legal pages', async ({ page }) => {
   await mockNetwork(page, privateKeyToAccount(generatePrivateKey()).address);
   await page.goto('/');
-  // The mock API: Base and Optimism sweepable with MetaMask, three direct chains
-  await expect(page.locator('.hm-tags').getByText('MetaMask on 2')).toBeVisible();
-  await expect(page.getByText('No key needed on 2 chains.')).toBeVisible();
-  await expect(page.locator('.hm-way', { hasText: 'Worked out to the wei' }).locator('.hm-count')).toHaveText('3chains');
+  // Fewer chains in the mock API than the logos shown: only their number is said
+  await expect(page.locator('.hm-logos')).toContainText(/^\d chains$/);
+  // MetaMask cannot sweep for now (its own bug): the page says so and asks for the key
+  await expect(page.locator('.hm-sweepwith')).toContainText("you need the wallet's private key");
   // The example: Base, where everything lands, holds the total after the sweep; the others read 0
   const after = page.locator('.hm-panel', { hasText: 'After the sweep' });
   await expect(after.locator('.hm-prow', { hasText: 'Base' })).toContainText('0.0115 ETH');
@@ -83,7 +83,7 @@ test('the offline file matches its published hash and runs the address page from
   // Logos travel inside the file
   expect(await page.locator('img.ci').first().getAttribute('src')).toMatch(/^data:image\/svg\+xml/);
 
-  await group.getByRole('button', { name: 'Sweep 1 chain' }).click();
+  await page.locator('.ap-sticky').getByRole('button', { name: 'Sweep 1 chain' }).click();
   const withDialog = page.getByRole('dialog', { name: /Sweep 1 chain with/ });
   // Straight to the key: no MetaMask option, no way back to one
   await expect(withDialog.locator('.keyfield input')).toBeVisible();

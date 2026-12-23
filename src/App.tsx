@@ -20,15 +20,10 @@ function useSiteCounts(): SiteCounts {
     void Promise.all([
       client.getChains().catch(() => null),
       directChains().catch(() => null),
-      client.getDestinations(8453).catch(() => null),
-    ]).then(([s, d, dests]) => {
+    ]).then(([s, d]) => {
       setCounts((prev) => ({
         sponsored: s?.length ?? prev.sponsored,
-        // GET /chains marks the chains a MetaMask permission can sweep
-        metamask: s ? s.filter((c) => (c as { metamask?: boolean }).metamask).length : prev.metamask,
         direct: d?.chains.length ?? prev.direct,
-        // Every chain a sweep can land on, counted from Base (the destination itself included)
-        destinations: dests ? dests.length + 1 : prev.destinations,
       }));
     });
   }, []);
@@ -93,7 +88,7 @@ function Site() {
     <>
       <SiteHeader search={view.kind !== 'home'} onMetaMask={() => void onMetaMask()} metaMaskBusy={mmBusy} account={session?.address ?? null} />
       {view.kind === 'home'
-        ? <Home counts={counts} onMetaMask={() => void onMetaMask()} metaMaskError={mmError} />
+        ? <Home counts={counts} metaMaskError={mmError} />
         : (
           <>
             {mmError && <p className="hdr-error" role="alert">{mmError}</p>}

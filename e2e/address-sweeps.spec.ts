@@ -18,15 +18,25 @@ async function openAddress(page: Page, opts: NetOpts = {}) {
 
 const group = (page: Page, title: string | RegExp) => page.locator('section.ap-grp', { has: page.getByRole('heading', { name: title }) });
 
-/** Selects exactly these chains in a group and starts its sweep */
+const sticky = (page: Page) => page.locator('.ap-sticky');
+
+/** Opens a group that starts as one line */
+async function openGroup(page: Page, title: string | RegExp) {
+  const header = group(page, title).getByRole('heading').getByRole('button');
+  if ((await header.getAttribute('aria-expanded')) === 'false') await header.click();
+  await expect(header).toHaveAttribute('aria-expanded', 'true');
+}
+
+/** Selects exactly these chains in a group and starts its sweep from the bar */
 async function sweepOnly(page: Page, title: string | RegExp, names: string[]) {
+  await openGroup(page, title);
   const g = group(page, title);
   const all = g.getByRole('checkbox', { name: /^Select all in/ });
   // Make the group active with nothing selected, then pick the chains
   await all.click();
   if (await all.isChecked()) await all.click();
   for (const name of names) await g.getByRole('checkbox', { name: `Select ${name}` }).check();
-  await g.getByRole('button', { name: `Sweep ${names.length} ${names.length === 1 ? 'chain' : 'chains'}` }).click();
+  await sticky(page).getByRole('button', { name: `Sweep ${names.length} ${names.length === 1 ? 'chain' : 'chains'}` }).click();
 }
 
 /** The "Sweep with" dialog: the key, typed (never pasted) */
@@ -51,7 +61,7 @@ const row = (page: Page, name: string) => page.locator('.ap-row', { hasText: nam
 test('the key never reaches the DOM, an input value, storage, a request or the console, and the page keeps its CSP', async ({ page }) => {
   const { key } = await openAddress(page);
   const watch = await watchForKey(page, key);
-  await group(page, 'Arrives as gas on Base').getByRole('button', { name: 'Sweep 1 chain' }).click();
+  await sticky(page).getByRole('button', { name: 'Sweep 1 chain' }).click();
   const dialog = page.getByRole('dialog', { name: /chain with/ });
   await dialog.getByRole('button', { name: /Private key/ }).click();
   const input = dialog.locator('.keyfield input');
@@ -72,7 +82,7 @@ test('pasting a key wipes the clipboard', async ({ page, context, browserName })
   test.skip(browserName !== 'chromium', 'clipboard permissions');
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   const { key } = await openAddress(page);
-  await group(page, 'Arrives as gas on Base').getByRole('button', { name: 'Sweep 1 chain' }).click();
+  await sticky(page).getByRole('button', { name: 'Sweep 1 chain' }).click();
   const dialog = page.getByRole('dialog', { name: /chain with/ });
   await dialog.getByRole('button', { name: /Private key/ }).click();
   await page.evaluate((k) => navigator.clipboard.writeText(k), key);
@@ -90,7 +100,7 @@ test('pasting a key wipes the clipboard', async ({ page, context, browserName })
 
 test('rejects something that is not a key, without echoing it', async ({ page }) => {
   await openAddress(page);
-  await group(page, 'Arrives as gas on Base').getByRole('button', { name: 'Sweep 1 chain' }).click();
+  await sticky(page).getByRole('button', { name: 'Sweep 1 chain' }).click();
   const dialog = page.getByRole('dialog', { name: /chain with/ });
   await dialog.getByRole('button', { name: /Private key/ }).click();
   await dialog.locator('.keyfield input').focus();
@@ -103,7 +113,7 @@ test('rejects something that is not a key, without echoing it', async ({ page })
 
 test('while ZeroDust is paused: the sweep dialog says so and takes no key; nothing when it works', async ({ page }) => {
   const { user } = await openAddress(page, { paused: true });
-  await group(page, 'Arrives as gas on Base').getByRole('button', { name: 'Sweep 1 chain' }).click();
+  await sticky(page).getByRole('button', { name: 'Sweep 1 chain' }).click();
   const dialog = page.getByRole('dialog', { name: /chain with/ });
   await expect(dialog.getByRole('status')).toContainText('ZeroDust is paused');
   await expect(dialog.getByRole('button', { name: /Private key/ })).toBeDisabled();
@@ -112,7 +122,7 @@ test('while ZeroDust is paused: the sweep dialog says so and takes no key; nothi
   await page.unrouteAll({ behavior: 'ignoreErrors' });
   await mockNetwork(page, user);
   await page.reload();
-  await group(page, 'Arrives as gas on Base').getByRole('button', { name: 'Sweep 1 chain' }).click();
+  await sticky(page).getByRole('button', { name: 'Sweep 1 chain' }).click();
   await expect(page.getByRole('dialog', { name: /chain with/ }).getByRole('button', { name: /Private key/ })).toBeEnabled();
   await expect(page.getByText('ZeroDust is paused')).toHaveCount(0);
 });
@@ -177,7 +187,7 @@ test('a sponsored chain no bridge takes to the destination right now is quoted t
   // Base first, then the next candidate a bridge serves: Arbitrum
   await expect(op).toContainText('To Arbitrum, not Base', { timeout: 20_000 });
   await expect(op).toContainText(/ETH on Arbitrum/);
-  await expect(page.locator('.ap-sticky')).toContainText('1 chain to another chain, as each row says');
+  await expect(page.locator('.ap-sticky')).toContainText('1 goes to another chain');
   if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace('.png', '-busy.png') });
   await page.locator('.ap-sticky .btn-primary').click();
   await useKey(page, key);
@@ -211,7 +221,7 @@ test('a passing "unknown" route does not send a chain elsewhere', async ({ page 
 test('the sweep reuses the page\'s route check instead of asking the API again', async ({ page }) => {
   // One address on ~30 chains made 95 route checks in 20 s and the API refused 35 (2026-10-27)
   const { key, routeChecks } = await openAddress(page, { direct: true });
-  await expect(group(page, 'Arrives as gas on Base').locator('.ap-row', { hasText: 'Avalanche' })).toContainText('Gas.zip');
+  await expect(group(page, 'Arrives as gas on Base').locator('.ap-row', { hasText: 'Avalanche' }).locator('.ap-recv')).toContainText('ETH');
   await sweepOnly(page, 'Arrives as gas on Base', ['Avalanche']);
   await useKey(page, key);
   await expect(confirmDialog(page).getByRole('heading', { name: 'Sweep 1 chain to Base?' })).toBeVisible({ timeout: 30_000 });
@@ -220,6 +230,7 @@ test('the sweep reuses the page\'s route check instead of asking the API again',
 
 test('token delivery: Mitosis is swept to exactly 0 and arrives as MITO (a token) on BNB Chain, said plainly', async ({ page }) => {
   const { key, swept } = await openAddress(page, { mitosis: true });
+  await openGroup(page, 'Arrives as a token');
   const tokens = group(page, 'Arrives as a token');
   await expect(tokens.locator('.ap-row', { hasText: 'Mitosis' })).toContainText('MITO on BNB Chain');
   await sweepOnly(page, 'Arrives as a token', ['Mitosis']);
@@ -235,6 +246,7 @@ test('token delivery: Mitosis is swept to exactly 0 and arrives as MITO (a token
 
 test('token delivery, own wallet only: Endurance goes as ACE to this wallet on BNB Chain', async ({ page }) => {
   const { key, swept } = await openAddress(page, { endurance: true });
+  await openGroup(page, 'Arrives as a token');
   await expect(group(page, 'Arrives as a token').locator('.ap-row', { hasText: 'Endurance' })).toContainText('ACE on BNB Chain');
   await sweepOnly(page, 'Arrives as a token', ['Endurance']);
   await useKey(page, key);
@@ -251,9 +263,10 @@ test('token delivery to another recipient: Endurance is left out, the bridge pay
   await page.getByRole('region', { name: 'Where swept gas goes' }).getByRole('button', { name: 'Use this address' }).click();
   await expect(page.getByRole('region', { name: 'Where swept gas goes' })).toContainText('(another address)');
   // Said on the row before anything is signed, and not selected
+  await openGroup(page, 'Arrives as a token');
   const endurance = row(page, 'Endurance');
   await expect(endurance.getByText('Your wallet only')).toHaveAttribute('title', /can only be swept to your own wallet/);
-  await expect(group(page, 'Arrives as a token').getByRole('button', { name: 'Sweep 0 chains' })).toBeVisible();
+  await expect(endurance.getByRole('checkbox')).not.toBeChecked();
   // Ticked anyway: the page refuses it before signing
   await sweepOnly(page, 'Arrives as a token', ['Endurance']);
   await useKey(page, key);
@@ -265,6 +278,7 @@ test('token delivery to another recipient: Endurance is left out, the bridge pay
 
 test('token exit: Telos leaves through its own bridge as TLOS (a token) on Base; fee, bridge send and the leftover, reported', async ({ page }) => {
   const { key, swept, sent, reports } = await openAddress(page, { telos: true });
+  await openGroup(page, 'Arrives as a token');
   await expect(group(page, 'Arrives as a token').locator('.ap-row', { hasText: 'Telos' })).toContainText('TLOS on Base');
   await sweepOnly(page, 'Arrives as a token', ['Telos']);
   await useKey(page, key);
@@ -344,26 +358,32 @@ test('the header says plainly when MetaMask is not installed', async ({ page }) 
   await expect(page.getByRole('alert')).toHaveText(/MetaMask was not found in this browser/);
 });
 
-test("a row's own Sweep button sweeps just that chain", async ({ page }) => {
+test("a row's details sweep just that chain", async ({ page }) => {
   const { key, swept } = await openAddress(page, { direct: true });
-  await group(page, 'Arrives as gas on Base').getByRole('button', { name: 'Sweep Avalanche' }).click();
+  await row(page, 'Avalanche').getByRole('button', { name: 'Details for Avalanche' }).click();
+  await expect(row(page, 'Avalanche')).toContainText('Key only: MetaMask does not cover this chain.');
+  await page.getByRole('button', { name: 'Sweep only Avalanche' }).click();
   await useKey(page, key);
   await expect(confirmDialog(page).getByRole('heading', { name: 'Sweep 1 chain to Base?' })).toBeVisible({ timeout: 30_000 });
   await confirmSweep(page, 1);
   await expect(row(page, 'Avalanche')).toContainText('Done · 0 left', { timeout: 60_000 });
   expect([...swept]).toEqual([43114]);
   // The other chains keep their own button
-  await expect(row(page, 'Optimism').getByRole('button', { name: 'Sweep Optimism' })).toBeEnabled();
+  await row(page, 'Optimism').getByRole('button', { name: 'Details for Optimism' }).click();
+  await expect(page.getByRole('button', { name: 'Sweep only Optimism' })).toBeEnabled();
 });
 
-test('each row says how long its bridge usually takes, and warns when it has been slow lately', async ({ page }) => {
+test('a row\'s details say how long its bridge usually takes; slow lately is said on the row itself', async ({ page }) => {
   const timings = (slowLately: boolean) => ({
     routes: { relay: { typicalSeconds: 18, p90Seconds: 40, samples: 12, slowLately } },
     pairs: { 'relay:10': { typicalSeconds: 9, samples: 4 } },
   });
   // Optimism has its own measured time
   await openAddress(page, { timings: timings(false) });
-  await expect(row(page, 'Optimism').getByText('Relay · usually 9s')).toBeVisible({ timeout: 20_000 });
+  await expect(row(page, 'Optimism').locator('.ap-recv')).toContainText('ETH', { timeout: 20_000 });
+  await expect(row(page, 'Optimism')).not.toContainText('Relay');
+  await row(page, 'Optimism').getByRole('button', { name: 'Details for Optimism' }).click();
+  await expect(row(page, 'Optimism')).toContainText('Relay · usually 9s');
   await page.unrouteAll({ behavior: 'ignoreErrors' });
   await openAddress(page, { timings: timings(true) });
   const slow = row(page, 'Optimism').getByText('Relay · slower lately');
@@ -373,10 +393,9 @@ test('each row says how long its bridge usually takes, and warns when it has bee
 
 test('one gas group: the key sweeps a MetaMask chain and a key-only chain together; the dialog says what MetaMask would leave', async ({ page }) => {
   const { key, swept, sent } = await openAddress(page, { direct: true });
-  const gas = group(page, 'Arrives as gas on Base');
-  await gas.getByRole('button', { name: 'Sweep 2 chains' }).click();
+  await sticky(page).getByRole('button', { name: 'Sweep 2 chains' }).click();
   const dialog = page.getByRole('dialog', { name: /Sweep 2 chains with/ });
-  await expect(dialog.getByRole('button', { name: /MetaMask/ })).toContainText('Covers 1 of 2');
+  await expect(dialog.getByRole('button', { name: /MetaMask/ })).toContainText('Covers 1 of 2 · fails right now because of a bug in MetaMask 13.55 and later');
   await expect(dialog).toContainText('With MetaMask, Avalanche is left for later: it needs the key');
   await expect(dialog.getByRole('button', { name: /Private key/ })).toContainText('Covers all 2');
   await useKey(page, key);
@@ -407,6 +426,7 @@ test('a recipient on the scam list is said plainly and used only after a second 
   await expect(dest).toContainText('(another address)');
 
   // The same-chain address gets the same check
+  await openGroup(page, 'Stays on its own chain');
   const own = group(page, 'Stays on its own chain');
   await own.getByRole('textbox', { name: 'Address on each chain' }).fill(SCAM);
   await own.getByRole('button', { name: 'Use this address' }).click();
@@ -451,6 +471,47 @@ test('a closing chain: tagged, named in a notice, never offered or defaulted as 
   await expect(page.getByRole('dialog').getByText('Base', { exact: true })).toHaveCount(0);
 });
 
+test('several closing chains are one line with the first date, opened for each one', async ({ page }) => {
+  await openAddress(page, { closing: { 8453: 'closing', [AVAX]: 'closing' }, direct: true });
+  const note = page.locator('.ap-closing');
+  await expect(note.locator('summary')).toHaveText('2 chains are closing, the first on 31 October. Sweep them before then.');
+  await expect(note.getByText('Base closes on 31 October.')).toBeHidden();
+  await note.locator('summary').click();
+  await expect(note.getByText('Base closes on 31 October.')).toBeVisible();
+  await expect(note.getByText('Avalanche closes on 31 October.')).toBeVisible();
+});
+
+test('the other groups start as one line each; the gas group is open', async ({ page }) => {
+  await openAddress(page, { mitosis: true });
+  await expect(row(page, 'Optimism')).toBeVisible();
+  const tokens = group(page, 'Arrives as a token');
+  await expect(tokens).toContainText('1 chain');
+  await expect(row(page, 'Mitosis')).toHaveCount(0);
+  await openGroup(page, 'Arrives as a token');
+  await expect(row(page, 'Mitosis')).toBeVisible();
+  // Opening a group selects nothing: the bar still sweeps the gas group
+  await expect(row(page, 'Mitosis').getByRole('checkbox')).not.toBeChecked();
+  await expect(sticky(page)).toContainText('1 chain · you receive at least');
+});
+
+test('a long group shows its 8 largest balances; the bar counts all of them, and the rest open on request', async ({ page }) => {
+  await openAddress(page, { many: 14 });
+  const gas = group(page, /^Arrives as gas/);
+  await expect(gas.locator('.ap-row')).toHaveCount(8);
+  const total = Number((await gas.locator('.ap-grp-sub').innerText()).match(/^\d+/)![0]);
+  expect(total).toBeGreaterThan(10);
+  await expect(sticky(page).getByRole('button', { name: `Sweep ${total} chains` })).toBeVisible();
+  // On a phone nothing in a row runs past the card's edge
+  await page.setViewportSize({ width: 390, height: 844 });
+  const card = (await gas.boundingBox())!;
+  for (const cell of await gas.locator('.ap-row > *, .ap-row .tag').all()) {
+    const box = await cell.boundingBox();
+    if (box) expect(box.x + box.width).toBeLessThanOrEqual(card.x + card.width);
+  }
+  await gas.getByRole('button', { name: `Show ${total - 8} more` }).click();
+  await expect(gas.locator('.ap-row')).toHaveCount(total);
+});
+
 test('past its cut-off a sponsored chain leaves the groups and points to its own bridge; a direct chain sweeps without a fee', async ({ page }) => {
   await openAddress(page, { closing: { 10: 'cutoff', [AVAX]: 'cutoff' }, direct: true });
   const note = page.locator('.ap-closing');
@@ -464,6 +525,7 @@ test('past its cut-off a sponsored chain leaves the groups and points to its own
 
 test("own bridges: one list with each chain's summary, Fraxtal's FRAX shown arriving as FXS, and the sweep held until it is understood", async ({ page }) => {
   const { key } = await openAddress(page, { nova: true, fraxtal: true });
+  await openGroup(page, 'Native bridges only');
   await group(page, 'Native bridges only').getByRole('checkbox', { name: /^Select all in/ }).check();
   await page.locator('.ap-sticky .btn-primary').click();
   await useKey(page, key);
@@ -488,17 +550,18 @@ test("own bridges: one list with each chain's summary, Fraxtal's FRAX shown arri
 
 test("any row's menu gives its whole balance to ZeroDust, or burns it, on its own chain: no bridge, and said before signing", async ({ page }) => {
   const { key, quoted } = await openAddress(page, { mitosis: true });
+  await openGroup(page, /Arrives as a token/);
   const mitosis = row(page, 'Mitosis');
   // Still in its own group: a small balance is not an unbridgeable chain
   await expect(group(page, /Arrives as a token/).locator('.ap-row', { hasText: 'Mitosis' })).toBeVisible();
-  const more = mitosis.getByRole('button', { name: 'More for Mitosis' });
+  const more = mitosis.getByRole('button', { name: 'Details for Mitosis' });
   await more.click();
-  const options = page.getByRole('group', { name: 'Other ways out for Mitosis' });
-  await expect(options.getByRole('button')).toHaveText(['Donate it to ZeroDust', 'Burn it', 'Cancel']);
-  await expect(options.getByRole('button', { name: 'Donate it to ZeroDust' })).toBeFocused();
+  const options = page.getByRole('group', { name: 'Details for Mitosis' });
+  await expect(options.getByRole('button')).toHaveText(['Sweep only Mitosis', 'Donate it to ZeroDust', 'Burn it']);
   if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace('.png', '-menu.png') });
   await page.keyboard.press('Escape');
   await expect(options).toBeHidden();
+  await expect(more).toBeFocused();
   await more.click();
   await options.getByRole('button', { name: 'Donate it to ZeroDust' }).click();
   await useKey(page, key);
@@ -514,6 +577,7 @@ test("any row's menu gives its whole balance to ZeroDust, or burns it, on its ow
 
 test('the bar under the list donates every selected chain in one go, each on its own chain', async ({ page }) => {
   const { key, quoted } = await openAddress(page, { mitosis: true, endurance: true });
+  await openGroup(page, /Arrives as a token/);
   await group(page, /Arrives as a token/).getByRole('checkbox', { name: /^Select all in/ }).check();
   const more = page.getByRole('button', { name: 'More for the selected chains' });
   await more.click();
@@ -552,11 +616,9 @@ test('from picking how to sign until the confirmation opens, the page says it is
   });
   await sweepOnly(page, 'Arrives as gas on Base', ['Avalanche', 'Optimism']);
   await useKey(page, key);
-  const sticky = page.locator('.ap-sticky');
-  const g = group(page, 'Arrives as gas on Base');
-  await expect(sticky.getByRole('button', { name: 'Checking…' })).toBeDisabled();
-  await expect(g.getByRole('button', { name: 'Checking…' })).toBeDisabled();
-  await expect(g.getByRole('button', { name: 'Sweep Avalanche' })).toBeDisabled();
+  await expect(sticky(page).getByRole('button', { name: 'Checking…' })).toBeDisabled();
+  await row(page, 'Avalanche').getByRole('button', { name: 'Details for Avalanche' }).click();
+  await expect(page.getByRole('button', { name: 'Sweep only Avalanche' })).toBeDisabled();
   await expect(page.getByRole('status').filter({ hasText: 'Checking 2 chains before you confirm' })).toHaveCount(1);
   await expect(confirmDialog(page)).not.toBeVisible();
   release();
@@ -564,8 +626,8 @@ test('from picking how to sign until the confirmation opens, the page says it is
   await expect(dialog.getByRole('button', { name: 'Sweep 2 chains' })).toBeVisible({ timeout: 30_000 });
   // Back: the page's own buttons are back
   await dialog.getByRole('button', { name: 'Back' }).click();
-  await expect(sticky.getByRole('button', { name: 'Sweep 2 chains' })).toBeEnabled();
-  await expect(g.getByRole('button', { name: 'Sweep 2 chains' })).toBeEnabled();
+  await expect(sticky(page).getByRole('button', { name: 'Sweep 2 chains' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Sweep only Avalanche' })).toBeEnabled();
 });
 
 test('a chain whose plan request never answers is left out after its request limit; the confirmation opens for the rest', async ({ page }) => {

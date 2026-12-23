@@ -72,8 +72,7 @@ describe('groupChains', () => {
     expect(groupText('gas', 'Base').title).toBe('Arrives as gas on Base');
     expect(groupText('gas', null).title).toBe('Arrives as gas');
     // Key-only chains in the group: the text says the key covers all of them
-    expect(groupText('gas', 'Base', { keyOnly: 2 }).detail).toContain('Key only need the key');
-    expect(groupText('gas', 'Base').detail).not.toContain('Key only');
+    expect(groupText('gas', 'Base').detail).toContain('stays on this page');
   });
 
   it('native bridges only: chains whose gas arrives as a token are named in the group', () => {

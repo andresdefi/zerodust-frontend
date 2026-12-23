@@ -18,7 +18,9 @@ The contract runs as the wallet, checks the signed intent, takes the fee reserve
 
 ### With MetaMask
 
-The website's main flow. MetaMask's Advanced Permissions (ERC-7715, MetaMask 13.23 or later) let the wallet grant a narrow permission instead of handing over a key:
+Not working right now: MetaMask 13.55 and later refuse the permission because of a bug in MetaMask ([metamask-extension #47707](https://github.com/MetaMask/metamask-extension/issues/47707)). Use the key until it is fixed.
+
+MetaMask's Advanced Permissions (ERC-7715, MetaMask 13.23 or later) let the wallet grant a narrow permission instead of handing over a key:
 
 1. **One permission request for every chain.** The page asks `wallet_requestExecutionPermissions` for a one-time `native-token-allowance` per chain, equal to that chain's balance, valid 10 minutes. The ZeroDust permission router `0x369A97dd256F7eb37fF7116C4EcBd50318eBb286` is the delegate, the only redeemer and the only payee.
 2. **What MetaMask shows**, chain by chain: the first time on a chain, "switch to smart account" (MetaMask's own EIP-7702 upgrade, a little gas paid from that chain's balance); then Grant and Confirm for the permission.
